@@ -12,7 +12,7 @@
       <div class="seal">萬</div>
       <div>
         <h1>万字识 <span>OmniHan</span></h1>
-        <p class="subtitle">10 万字全字库渲染 · Unihan/IDS 离线字典 · Gemini 多模态识字</p>
+        <p class="subtitle">10 万字全字库渲染 · 中文说文/Unihan/IDS 离线字典 · Gemini 多模态识字</p>
       </div>
     </div>
     <div class="status-pills" id="statusPills">
@@ -25,21 +25,26 @@
   <main class="workspace">
     <!-- LEFT: Multi-modal input panel -->
     <section class="panel input-panel">
-      <nav class="tabs" role="tablist">
-        <button class="tab active" data-tab="image">截图 / 图片识字</button>
+      <nav class="tabs tabs-4" role="tablist">
+        <button class="tab active" data-tab="image">截图 / 拍照</button>
         <button class="tab" data-tab="draw">手写识字</button>
-        <button class="tab" data-tab="search">10 万字离线查字</button>
+        <button class="tab" data-tab="search">10 万字查字</button>
+        <button class="tab" data-tab="notebook">历史 / 收藏 <span class="tab-count" id="favCountBadge">0</span></button>
       </nav>
 
-      <!-- Tab 1: Image / Screenshot + Crop -->
+      <!-- Tab 1: Image / Screenshot / Mobile Camera + Crop -->
       <div class="tab-pane active" id="pane-image">
         <div class="dropzone" id="dropzone">
           <input type="file" id="fileInput" accept="image/*" hidden />
+          <input type="file" id="cameraInput" accept="image/*" capture="environment" hidden />
           <div class="dropzone-empty" id="dropzoneEmpty">
             <div class="drop-icon">⌘V</div>
-            <p class="drop-title">直接按 <strong>Cmd + V</strong> 粘贴截图，或拖拽 / 点击上传图片</p>
+            <p class="drop-title">按 <strong>Cmd + V</strong> 粘贴截图，或拖拽 / 拍照上传</p>
             <p class="drop-hint">上传后可在图上拖拽框选单个生僻字或碑帖局部，支持放大精确识别</p>
-            <button type="button" class="btn secondary" id="pickFileBtn">选择本地图片</button>
+            <div class="upload-actions">
+              <button type="button" class="btn secondary" id="pickFileBtn">选择图片</button>
+              <button type="button" class="btn primary" id="cameraBtn">手机直接拍照</button>
+            </div>
           </div>
           <div class="crop-stage hidden" id="cropStage">
             <canvas id="imageCanvas"></canvas>
@@ -112,7 +117,7 @@
       <!-- Tab 3: Offline 100k Dictionary & IDS Component Search -->
       <div class="tab-pane" id="pane-search">
         <div class="search-box">
-          <input type="text" id="searchInput" placeholder="输入汉字、拼音(biang)、码位(U+30EDE) 或偏旁拼字(如 日月、木木)…" />
+          <input type="text" id="searchInput" placeholder="输入汉字、拼音(biang)、码位(U+30EDE)、偏旁(日月)或释义词(龙飞)…" />
           <input type="number" id="strokeInput" min="1" max="84" placeholder="笔画" class="stroke-input" />
           <button type="button" class="btn primary" id="searchBtn">查字</button>
         </div>
@@ -125,15 +130,40 @@
           <button type="button" class="sample-btn" data-q="龍龍">偏旁: 雙龍</button>
           <button type="button" class="sample-btn" data-q="biang">拼音: biang</button>
         </div>
-        <div class="search-meta" id="searchMeta">支持离线毫秒检索 102,999 个 Unicode 汉字</div>
+        <div class="search-meta" id="searchMeta">支持离线毫秒检索 102,999 个 Unicode 汉字与 18,000+ 中文说文释义</div>
         <div class="search-grid" id="searchGrid"></div>
       </div>
 
-      <!-- Recognition Banner / Error / Full Text -->
+      <!-- Tab 4: History & Rare Character Notebook -->
+      <div class="tab-pane" id="pane-notebook">
+        <div class="nb-section">
+          <div class="nb-head">
+            <strong>我的生僻字收藏本</strong>
+            <div class="nb-actions">
+              <button type="button" class="btn secondary small" id="exportFavBtn">导出 Markdown</button>
+              <button type="button" class="btn ghost small" id="clearFavBtn">清空收藏</button>
+            </div>
+          </div>
+          <div class="nb-grid" id="favGrid"></div>
+        </div>
+
+        <div class="nb-section">
+          <div class="nb-head">
+            <strong>最近识字 / 查字历史（最多 50 条）</strong>
+            <button type="button" class="btn ghost small" id="clearHistBtn">清空历史</button>
+          </div>
+          <div class="nb-grid" id="histGrid"></div>
+        </div>
+      </div>
+
+      <!-- Recognition Banner / Error / Interactive Full Text -->
       <div class="notice hidden" id="noticeBox"></div>
       <div class="fulltext-card hidden" id="fullTextCard">
         <div class="fulltext-head">
-          <strong>完整识别文本</strong>
+          <div>
+            <strong>完整识别文本</strong>
+            <span class="fulltext-tip">（点击任意汉字即查详情）</span>
+          </div>
           <button type="button" class="btn ghost small" id="copyFullTextBtn">复制全文</button>
         </div>
         <div class="fulltext-body font-sans" id="fullTextBody"></div>
@@ -151,7 +181,7 @@
 
       <!-- IDS Cross-Check Strip -->
       <div class="ids-cross hidden" id="idsCrossWrap">
-        <div class="section-label">根据拆字线索 <code id="idsHintCode"></code> 匹配的本地 10 万字库候选：</div>
+        <div class="section-label">根据拆字线索 <code class="ids-raw" id="idsHintCode"></code> 匹配的本地 10 万字库候选：</div>
         <div class="mini-char-row" id="idsCrossRow"></div>
       </div>
 
@@ -178,6 +208,7 @@
             <div class="copy-row">
               <button type="button" class="btn secondary small" id="copyCharBtn">复制汉字</button>
               <button type="button" class="btn ghost small" id="copyHexBtn">复制码位</button>
+              <button type="button" class="btn ghost small" id="favToggleBtn">☆ 收藏</button>
             </div>
           </div>
         </div>
@@ -191,21 +222,28 @@
             <span class="meta-label">粤拼 (Cantonese)</span>
             <span class="meta-value" id="metaCantonese">maan6</span>
           </div>
-          <div class="meta-item">
+          <div class="meta-item full">
             <span class="meta-label">康熙字典 / 仓颉</span>
             <span class="meta-value" id="metaKangxi">1035.12 · TWTB</span>
           </div>
           <div class="meta-item full">
             <span class="meta-label">汉字结构拆分（CHISE / BabelStone IDS）</span>
-            <div class="meta-value ids-value font-sans" id="metaIds">⿱艹禺</div>
+            <div class="ids-readable-list" id="metaIdsList"></div>
             <div class="comp-chips" id="metaCompChips"></div>
           </div>
           <div class="meta-item full">
             <span class="meta-label">简繁与异体字</span>
             <div class="variant-row" id="metaVariants"></div>
           </div>
+          <div class="meta-item full zh-expl-card" id="zhExplWrap">
+            <div class="zh-expl-head">
+              <span class="meta-label" style="margin:0;">中文详细释义与字源（新华 / 说文）</span>
+              <button type="button" class="link-btn hidden" id="zhExpandBtn">展开全部</button>
+            </div>
+            <div class="zh-expl-body clamped" id="metaZhExpl">加载中…</div>
+          </div>
           <div class="meta-item full">
-            <span class="meta-label">Unihan 释义</span>
+            <span class="meta-label">Unihan 英文释义</span>
             <div class="meta-value" id="metaDef">ten thousand; innumerable</div>
           </div>
         </div>

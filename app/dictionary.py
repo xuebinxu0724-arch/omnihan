@@ -1,4 +1,4 @@
-"""Offline SQLite dictionary service covering ~103k CJK characters (Unihan + IDS)."""
+"""Offline SQLite dictionary service covering ~103k CJK characters (Unihan + IDS + Xinhua)."""
 
 from __future__ import annotations
 
@@ -9,7 +9,26 @@ from pathlib import Path
 from typing import Any
 
 HEX_QUERY_RE = re.compile(r"^(?:U\+|0x)?([0-9A-Fa-f]{4,6})$")
-IDC_SET = set("⿰⿱⿲⿳⿴⿵⿶⿷⿸⿹⿺⿼⿽⿾⿿㇯")
+IDC_LABELS: dict[str, str] = {
+    "⿰": "左右结构",
+    "⿱": "上下结构",
+    "⿲": "左中右结构",
+    "⿳": "上中下结构",
+    "⿴": "全包围",
+    "⿵": "上三包围",
+    "⿶": "下三包围",
+    "⿷": "左三包围",
+    "⿸": "左上包围",
+    "⿹": "右上包围",
+    "⿺": "左下包围",
+    "⿻": "重叠交错",
+    "⿼": "右三包围",
+    "⿽": "右下包围",
+    "⿾": "水平翻转",
+    "⿿": "旋转变形",
+    "㇯": "笔画减省",
+}
+IDC_SET = set(IDC_LABELS.keys())
 
 
 def _normalize_ascii_pinyin(text: str) -> str:
@@ -18,9 +37,29 @@ def _normalize_ascii_pinyin(text: str) -> str:
     return cleaned.replace("ü", "v").replace("Ü", "v").lower().strip()
 
 
+def _format_ids_readable(ids_list: list[str], char: str) -> list[dict[str, Any]]:
+    """Convert raw IDS sequences like '⿰日月' into human-readable Chinese structure descriptions."""
+    readable: list[dict[str, Any]] = []
+    for seq in ids_list:
+        if seq == char or not seq:
+            continue
+        first = seq[0]
+        structure = IDC_LABELS.get(first, "复合结构")
+        parts = [c for c in seq if c not in IDC_SET and not c.isspace() and c not in "{}()[]0123456789?"]
+        readable.append(
+            {
+                "raw": seq,
+                "structure": structure,
+                "parts": parts,
+            }
+        )
+    return readable
+
+
 class DictionaryService:
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
+        self._has_zh_col: bool | None = None
 
     @property
     def available(self) -> bool:
@@ -31,11 +70,19 @@ class DictionaryService:
         conn.row_factory = sqlite3.Row
         return conn
 
+    def _check_zh_col(self, conn: sqlite3.Connection) -> bool:
+        if self._has_zh_col is None:
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(characters)").fetchall()}
+            self._has_zh_col = "zh_explanation" in cols
+        return self._has_zh_col
+
     @staticmethod
     def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+        keys = set(row.keys())
         ids_raw = row["ids"] or ""
         ids_list = [s.strip() for s in ids_raw.split("|") if s.strip()]
-        comp_chars = list(row["ids_components"] or "")
+        comp_chars = [c for c in (row["ids_components"] or "") if c not in IDC_SET]
+        zh_expl = row["zh_explanation"] if "zh_explanation" in keys and row["zh_explanation"] else ""
         return {
             "char": row["char"],
             "codepoint": row["codepoint"],
@@ -44,11 +91,13 @@ class DictionaryService:
             "pinyin": row["pinyin"] or "",
             "cantonese": row["cantonese"] or "",
             "definition": row["definition"] or "",
+            "zh_explanation": zh_expl,
             "radical_num": row["radical_num"],
             "radical_char": row["radical_char"] or "",
             "additional_strokes": row["additional_strokes"],
             "total_strokes": row["total_strokes"],
             "ids": ids_list,
+            "ids_readable": _format_ids_readable(ids_list, row["char"]),
             "ids_components": comp_chars,
             "simplified": list(row["simplified"] or ""),
             "traditional": list(row["traditional"] or ""),
@@ -60,16 +109,21 @@ class DictionaryService:
 
     def stats(self) -> dict[str, Any]:
         if not self.available:
-            return {"available": False, "total": 0, "blocks": []}
+            return {"available": False, "total": 0, "zh_total": 0, "blocks": []}
         with self._connect() as conn:
             total = conn.execute("SELECT COUNT(*) FROM characters").fetchone()[0]
+            zh_total = (
+                conn.execute("SELECT COUNT(*) FROM characters WHERE zh_explanation != ''").fetchone()[0]
+                if self._check_zh_col(conn)
+                else 0
+            )
             blocks = [
                 {"block": r["block"], "count": r["cnt"]}
                 for r in conn.execute(
                     "SELECT block, COUNT(*) AS cnt FROM characters GROUP BY block ORDER BY cnt DESC"
                 ).fetchall()
             ]
-        return {"available": True, "total": total, "blocks": blocks}
+        return {"available": True, "total": total, "zh_total": zh_total, "blocks": blocks}
 
     def lookup_char(self, ch: str) -> dict[str, Any] | None:
         if not ch or not self.available:
@@ -91,11 +145,13 @@ class DictionaryService:
             "pinyin": "",
             "cantonese": "",
             "definition": "",
+            "zh_explanation": "",
             "radical_num": None,
             "radical_char": "",
             "additional_strokes": None,
             "total_strokes": None,
             "ids": [],
+            "ids_readable": [],
             "ids_components": [],
             "simplified": [],
             "traditional": [],
@@ -127,7 +183,7 @@ class DictionaryService:
         strokes: int | None = None,
         limit: int = 40,
     ) -> dict[str, Any]:
-        """Search by character, Unicode hex, pinyin, IDS components, or English meaning."""
+        """Search by character, Unicode hex, pinyin, IDS components, or Chinese/English meaning."""
         if not self.available:
             return {"query": query, "mode": mode, "items": []}
 
@@ -137,16 +193,17 @@ class DictionaryService:
 
         limit = max(1, min(limit, 100))
         with self._connect() as conn:
+            has_zh = self._check_zh_col(conn)
+
             # 1. Exact single character
             if mode == "auto" and len(q) == 1 and ord(q) >= 0x2E80:
                 row = conn.execute("SELECT * FROM characters WHERE char = ?", (q,)).fetchone()
                 items = [self._row_to_dict(row)] if row else []
-                # Also show characters containing this character as an IDS component
                 comp_rows = conn.execute(
                     """
                     SELECT * FROM characters
                     WHERE ids_components LIKE ? AND char != ?
-                    ORDER BY frequency ASC, total_strokes ASC, codepoint ASC
+                    ORDER BY LENGTH(ids_components) ASC, frequency ASC, total_strokes ASC, codepoint ASC
                     LIMIT ?
                     """,
                     (f"%{q}%", q, max(0, limit - len(items))),
@@ -167,11 +224,38 @@ class DictionaryService:
                     "items": [self._row_to_dict(row)] if row else [],
                 }
 
-            # 3. IDS component search (multiple CJK components or explicit ids mode)
+            # 3. Explicit definition search (supports both Chinese and English meanings)
+            if mode == "definition":
+                clauses = []
+                params: list[Any] = []
+                if q:
+                    if has_zh:
+                        clauses.append("(zh_explanation LIKE ? OR definition LIKE ?)")
+                        params.extend([f"%{q}%", f"%{q}%"])
+                    else:
+                        clauses.append("definition LIKE ?")
+                        params.append(f"%{q}%")
+                if strokes is not None:
+                    clauses.append("total_strokes = ?")
+                    params.append(strokes)
+                sql = (
+                    "SELECT * FROM characters WHERE "
+                    + " AND ".join(clauses)
+                    + " ORDER BY frequency ASC, total_strokes ASC, codepoint ASC LIMIT ?"
+                )
+                params.append(limit)
+                rows = conn.execute(sql, params).fetchall()
+                return {
+                    "query": q,
+                    "mode": "definition",
+                    "items": [self._row_to_dict(r) for r in rows],
+                }
+
+            # 4. IDS component search (multiple CJK components or explicit ids mode)
             non_idc_cjk = [c for c in q if ord(c) >= 0x2E80 and c not in IDC_SET]
             if mode == "ids" or (mode == "auto" and non_idc_cjk):
                 clauses = []
-                params: list[Any] = []
+                params = []
                 if any(c in IDC_SET for c in q):
                     clauses.append("ids LIKE ?")
                     params.append(f"%{q}%")
@@ -191,13 +275,34 @@ class DictionaryService:
                 )
                 params.append(limit)
                 rows = conn.execute(sql, params).fetchall()
-                return {
-                    "query": q,
-                    "mode": "ids",
-                    "items": [self._row_to_dict(r) for r in rows],
-                }
+                if rows or mode == "ids":
+                    return {
+                        "query": q,
+                        "mode": "ids",
+                        "items": [self._row_to_dict(r) for r in rows],
+                    }
+                # Auto fallback to Chinese definition search when multi-char CJK query isn't an IDS combo
+                if has_zh:
+                    zclauses = ["zh_explanation LIKE ?"]
+                    zparams: list[Any] = [f"%{q}%"]
+                    if strokes is not None:
+                        zclauses.append("total_strokes = ?")
+                        zparams.append(strokes)
+                    zsql = (
+                        "SELECT * FROM characters WHERE "
+                        + " AND ".join(zclauses)
+                        + " ORDER BY frequency ASC, total_strokes ASC, codepoint ASC LIMIT ?"
+                    )
+                    zparams.append(limit)
+                    zrows = conn.execute(zsql, zparams).fetchall()
+                    return {
+                        "query": q,
+                        "mode": "zh_definition",
+                        "items": [self._row_to_dict(r) for r in zrows],
+                    }
+                return {"query": q, "mode": "ids", "items": []}
 
-            # 4. Pinyin search (ASCII letters)
+            # 5. Pinyin search (ASCII letters)
             if mode == "pinyin" or (mode == "auto" and re.fullmatch(r"[A-Za-züÜvV0-5\s]+", q)):
                 token = _normalize_ascii_pinyin(re.sub(r"[0-5]", "", q))
                 clauses = ["(' ' || pinyin_ascii || ' ') LIKE ?"]
@@ -213,7 +318,6 @@ class DictionaryService:
                 params.append(limit)
                 rows = conn.execute(sql, params).fetchall()
                 if not rows:
-                    # Prefix fallback
                     params[0] = f"% {token}%"
                     rows = conn.execute(sql, params).fetchall()
                 return {
@@ -222,12 +326,16 @@ class DictionaryService:
                     "items": [self._row_to_dict(r) for r in rows],
                 }
 
-            # 5. Stroke count only or definition fallback
+            # 6. Stroke count only or definition fallback
             clauses = []
             params = []
             if q:
-                clauses.append("definition LIKE ?")
-                params.append(f"%{q}%")
+                if has_zh:
+                    clauses.append("(zh_explanation LIKE ? OR definition LIKE ?)")
+                    params.extend([f"%{q}%", f"%{q}%"])
+                else:
+                    clauses.append("definition LIKE ?")
+                    params.append(f"%{q}%")
             if strokes is not None:
                 clauses.append("total_strokes = ?")
                 params.append(strokes)

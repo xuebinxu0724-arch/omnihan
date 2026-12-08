@@ -5,23 +5,30 @@ SERVICE_NAME="${OMNIHAN_SERVICE_NAME:-omnihan}"
 REGION="${OMNIHAN_REGION:-us-central1}"
 MODEL="${GEMINI_MODEL:-gemini-3.5-flash-lite}"
 
-if [[ -z "${GEMINI_API_KEY:-}" ]]; then
-  echo "ERROR: 请先设置环境变量 GEMINI_API_KEY"
-  echo "示例: export GEMINI_API_KEY=你的密钥"
-  exit 1
-fi
-
 PROJECT_ID="$(gcloud config get-value project 2>/dev/null || true)"
 if [[ -z "${PROJECT_ID}" || "${PROJECT_ID}" == "(unset)" ]]; then
   echo "ERROR: 未设置默认 GCP 项目，请先执行: gcloud config set project 你的PROJECT_ID"
   exit 1
 fi
 
-ENV_VARS="GEMINI_API_KEY=${GEMINI_API_KEY},GEMINI_MODEL=${MODEL}"
-if [[ -n "${OMNIHAN_ACCESS_CODE:-}" ]]; then
-  ENV_VARS="${ENV_VARS},OMNIHAN_ACCESS_CODE=${OMNIHAN_ACCESS_CODE}"
+SERVICE_EXISTS="false"
+if gcloud run services describe "${SERVICE_NAME}" --region "${REGION}" >/dev/null 2>&1; then
+  SERVICE_EXISTS="true"
+fi
+
+ENV_ARGS=()
+if [[ -n "${GEMINI_API_KEY:-}" ]]; then
+  ENV_VARS="GEMINI_API_KEY=${GEMINI_API_KEY},GEMINI_MODEL=${MODEL}"
+  if [[ -n "${OMNIHAN_ACCESS_CODE:-}" ]]; then
+    ENV_VARS="${ENV_VARS},OMNIHAN_ACCESS_CODE=${OMNIHAN_ACCESS_CODE}"
+  fi
+  ENV_ARGS=(--update-env-vars "${ENV_VARS}")
+elif [[ "${SERVICE_EXISTS}" == "true" ]]; then
+  echo "==> 检测到线上服务 ${SERVICE_NAME} 已存在，将保留现有 GEMINI_API_KEY / 口令配置进行无缝升级..."
 else
-  echo "提示: 未设置 OMNIHAN_ACCESS_CODE，部署后网页将公开访问。建议设置访问口令保护你的 Gemini API 额度。"
+  echo "ERROR: 首次部署请先设置环境变量 GEMINI_API_KEY"
+  echo "示例: export GEMINI_API_KEY=你的密钥"
+  exit 1
 fi
 
 echo "==> 启用所需的 Google Cloud API (Cloud Run / Cloud Build / Compute)..."
@@ -35,7 +42,7 @@ gcloud services enable \
 PROJECT_NUMBER="$(gcloud projects describe "${PROJECT_ID}" --format='value(projectNumber)')"
 DEFAULT_SA="${PROJECT_NUMBER}-compute@developer.gserviceaccount.com"
 
-echo "==> 为默认构建服务账号 (${DEFAULT_SA}) 补齐 Cloud Build 权限..."
+echo "==> 确保默认构建服务账号 (${DEFAULT_SA}) 具备 Cloud Build 权限..."
 for ROLE in \
   roles/cloudbuild.builds.builder \
   roles/serviceusage.serviceUsageConsumer \
@@ -49,11 +56,12 @@ for ROLE in \
     --quiet >/dev/null
 done
 
-echo "==> 等待 IAM 权限生效 (15s)..."
-sleep 15
+if [[ "${SERVICE_EXISTS}" == "false" ]]; then
+  echo "==> 等待首次 IAM 权限生效 (15s)..."
+  sleep 15
+fi
 
 echo "==> 正在构建并部署 ${SERVICE_NAME} 到 Google Cloud Run (${REGION})..."
-echo "    (首次构建会自动在云端下载 10 万字开源字库并编译字典，约需 2-3 分钟)"
 gcloud run deploy "${SERVICE_NAME}" \
   --source . \
   --region "${REGION}" \
@@ -64,4 +72,4 @@ gcloud run deploy "${SERVICE_NAME}" \
   --min-instances 0 \
   --max-instances 3 \
   --timeout 120 \
-  --set-env-vars "${ENV_VARS}"
+  "${ENV_ARGS[@]}"

@@ -75,6 +75,12 @@ ASSETS: list[dict[str, object]] = [
         "dest": "raw/IDS.TXT",
         "unzip": False,
     },
+    {
+        "name": "Chinese Xinhua Dictionary (16k+ Chinese definitions & Shuowen etymology)",
+        "url": "https://raw.githubusercontent.com/pwxcoo/chinese-xinhua/master/data/word.json",
+        "dest": "raw/xinhua_word.json",
+        "unzip": False,
+    },
 ]
 
 

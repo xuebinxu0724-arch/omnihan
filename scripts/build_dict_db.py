@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Build the offline OmniHan SQLite dictionary from Unihan.zip and IDS.TXT."""
+"""Build the offline OmniHan SQLite dictionary from Unihan.zip, IDS.TXT, and Xinhua JSON."""
 
 from __future__ import annotations
 
 import io
+import json
 import re
 import sqlite3
 import unicodedata
@@ -61,7 +62,10 @@ CJK_BLOCKS: list[tuple[int, int, str]] = [
 VARIANT_CP_RE = re.compile(r"U\+([0-9A-F]{4,6})")
 HANYU_PINYIN_RE = re.compile(r"[0-9.,]+:([^\s]+)")
 IDS_TAG_RE = re.compile(r"\[[^\]]*\]")
-IDC_CHARS = set("⿰⿱⿲⿳⿴⿵⿶⿷⿸⿹⿺⿼⿽⿾⿿㇯")
+# Complete set of Unicode Ideographic Description Characters (U+2FF0..U+2FFF + U+31EF)
+IDC_CHARS = set("⿰⿱⿲⿳⿴⿵⿶⿷⿸⿹⿺⿻⿼⿽⿾⿿㇯")
+MULTI_BLANK_RE = re.compile(r"\n{3,}")
+MULTI_SPACE_RE = re.compile(r"[ \t]{2,}")
 
 
 def cjk_block_name(cp: int) -> str:
@@ -136,6 +140,45 @@ def parse_radical_strokes(fields: dict[str, str]) -> tuple[int | None, str, int 
             pass
 
     return rad_num, rad_char, add_strokes, total_strokes
+
+
+def clean_zh_text(raw: str, max_len: int = 1200) -> str:
+    if not raw:
+        return ""
+    text = raw.replace("\r\n", "\n").replace("\r", "\n")
+    lines = [MULTI_SPACE_RE.sub(" ", ln).strip() for ln in text.split("\n")]
+    joined = "\n".join(ln for ln in lines if ln)
+    joined = MULTI_BLANK_RE.sub("\n\n", joined).strip()
+    if len(joined) > max_len:
+        joined = joined[:max_len].rstrip() + "…"
+    return joined
+
+
+def load_xinhua(xinhua_path: Path) -> dict[int, str]:
+    zh_map: dict[int, str] = {}
+    if not xinhua_path.exists():
+        print(f"  [warn] {xinhua_path} not found, skipping Chinese definitions")
+        return zh_map
+    print(f"  [parse] {xinhua_path.name}")
+    entries = json.loads(xinhua_path.read_text(encoding="utf-8"))
+    for entry in entries:
+        word = str(entry.get("word", "")).strip()
+        oldword = str(entry.get("oldword", "")).strip()
+        expl = clean_zh_text(str(entry.get("explanation", "")))
+        if not expl:
+            expl = clean_zh_text(str(entry.get("more", "")), max_len=800)
+        if not expl:
+            continue
+        if len(word) == 1:
+            cp = ord(word)
+            if cp not in zh_map or len(expl) > len(zh_map[cp]):
+                zh_map[cp] = expl
+        if len(oldword) == 1 and oldword != word:
+            ocp = ord(oldword)
+            if ocp not in zh_map:
+                zh_map[ocp] = expl
+    print(f"  [info] loaded {len(zh_map):,} Chinese definitions")
+    return zh_map
 
 
 def load_unihan(unihan_zip: Path) -> dict[int, dict[str, str]]:
@@ -230,10 +273,11 @@ def extract_components(ids_seqs: list[str]) -> str:
     return "".join(comps)
 
 
-def build_db(unihan_zip: Path, ids_path: Path, db_path: Path) -> None:
+def build_db(unihan_zip: Path, ids_path: Path, xinhua_path: Path, db_path: Path) -> None:
     unihan = load_unihan(unihan_zip)
     ids_map = load_ids(ids_path)
-    all_cps = sorted(set(unihan.keys()) | set(ids_map.keys()))
+    zh_map = load_xinhua(xinhua_path)
+    all_cps = sorted(set(unihan.keys()) | set(ids_map.keys()) | set(zh_map.keys()))
     print(f"==> Building SQLite database for {len(all_cps):,} characters...")
 
     db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -258,6 +302,7 @@ def build_db(unihan_zip: Path, ids_path: Path, db_path: Path) -> None:
             pinyin_ascii TEXT DEFAULT '',
             cantonese TEXT DEFAULT '',
             definition TEXT DEFAULT '',
+            zh_explanation TEXT DEFAULT '',
             radical_num INTEGER,
             radical_char TEXT DEFAULT '',
             additional_strokes INTEGER,
@@ -297,6 +342,14 @@ def build_db(unihan_zip: Path, ids_path: Path, db_path: Path) -> None:
                 if vch != ch and vch not in other_vars:
                     other_vars.append(vch)
 
+        # Fallback Chinese explanation from simplified/traditional variant if missing
+        zh_expl = zh_map.get(cp, "")
+        if not zh_expl:
+            for ref in simp + trad:
+                if ord(ref) in zh_map:
+                    zh_expl = f"（参见「{ref}」）\n{zh_map[ord(ref)]}"
+                    break
+
         freq = 99
         if "kFrequency" in fields:
             try:
@@ -316,6 +369,7 @@ def build_db(unihan_zip: Path, ids_path: Path, db_path: Path) -> None:
                 pinyin_ascii,
                 fields.get("kCantonese", ""),
                 fields.get("kDefinition", ""),
+                zh_expl,
                 rad_num,
                 rad_char,
                 add_strokes,
@@ -335,9 +389,9 @@ def build_db(unihan_zip: Path, ids_path: Path, db_path: Path) -> None:
         """
         INSERT INTO characters (
             codepoint, hex, char, block, pinyin, pinyin_ascii, cantonese,
-            definition, radical_num, radical_char, additional_strokes, total_strokes,
+            definition, zh_explanation, radical_num, radical_char, additional_strokes, total_strokes,
             ids, ids_components, simplified, traditional, variants, kangxi, cangjie, frequency
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         rows,
     )
@@ -349,4 +403,9 @@ def build_db(unihan_zip: Path, ids_path: Path, db_path: Path) -> None:
 
 
 if __name__ == "__main__":
-    build_db(RAW_DIR / "Unihan.zip", RAW_DIR / "IDS.TXT", DB_PATH)
+    build_db(
+        RAW_DIR / "Unihan.zip",
+        RAW_DIR / "IDS.TXT",
+        RAW_DIR / "xinhua_word.json",
+        DB_PATH,
+    )
