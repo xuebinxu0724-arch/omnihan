@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="14" fill="#b83b2a" />
+  <rect x="5.5" y="5.5" width="53" height="53" rx="9" fill="none" stroke="#fffdf9" stroke-opacity="0.72" stroke-width="1.6" />
+  <text x="32" y="45" text-anchor="middle" fill="#fffdf9" font-size="38" font-weight="700" font-family="'Songti SC', 'Noto Serif SC', serif">萬</text>
+</svg>

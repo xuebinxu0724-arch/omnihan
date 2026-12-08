@@ -59,4 +59,4 @@ curl -fsSL https://raw.githubusercontent.com/xuebinxu0724-arch/omnihan/main/mac/
 
 - **Phase 1 & 1.5（已完成）**：10 万字全字库资产包 + 102,999 字 Unihan/IDS/说文中文词典 + Gemini 多模态识字 + 手机拍照与生僻字收藏本 + Cloud Run 生产部署。
 - **Phase 2（已完成）**：10 万字形视觉向量检索库 + RapidOCR 整页自动切框 + 极速/Pro/纯离线三引擎切换 + `503` 自动重试。
-- **Phase 3（进行中）**：✅ **书法五体演变对照（篆/隶/楷/行/草）** + ✅ **Mac 全局截屏直连快捷键**；待续：PWA 手机原生 App 化。
+- **Phase 3（已完成）**：✅ **书法五体演变对照（篆/隶/楷/行/草）** + ✅ **Mac 全局截屏直连快捷键** + ✅ **PWA 手机原生 App 化**（支持 iPhone/Android「添加到主屏幕」独立全屏启动与字体离线缓存）。

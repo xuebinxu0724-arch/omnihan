@@ -170,7 +170,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title="万字识 OmniHan",
         description="全能汉字识别与查字系统（10 万字开源全字库 + 书法五体对照 + 10 万字形向量检索 + RapidOCR 切框 + Unihan/IDS/说文离线字典 + Gemini 多模态识别）",
-        version="0.3.0",
+        version="0.4.0",
     )
     app.add_middleware(
         CORSMiddleware,
@@ -223,7 +223,7 @@ def create_app() -> FastAPI:
         fonts = available_fonts()
         return {
             "status": "ok",
-            "version": "0.3.0",
+            "version": "0.4.0",
             "auth_required": bool(cur.access_code),
             "authenticated": authed,
             "cloud_run": cur.is_cloud_run,
@@ -450,6 +450,33 @@ def create_app() -> FastAPI:
     @app.get("/")
     async def index() -> FileResponse:
         return FileResponse(settings.web_dir / "index.html")
+
+    @app.get("/manifest.json")
+    async def pwa_manifest() -> FileResponse:
+        return FileResponse(
+            settings.web_dir / "manifest.json",
+            media_type="application/manifest+json",
+            headers={"Cache-Control": "no-cache"},
+        )
+
+    @app.get("/sw.js")
+    async def pwa_sw() -> FileResponse:
+        return FileResponse(
+            settings.web_dir / "sw.js",
+            media_type="application/javascript",
+            headers={
+                "Cache-Control": "no-cache",
+                "Service-Worker-Allowed": "/",
+            },
+        )
+
+    @app.get("/apple-touch-icon.png")
+    async def apple_touch_icon() -> FileResponse:
+        return FileResponse(
+            settings.web_dir / "icons/apple-touch-icon.png",
+            media_type="image/png",
+            headers={"Cache-Control": "public, max-age=604800"},
+        )
 
     if settings.web_dir.is_dir():
         app.mount("/static", StaticFiles(directory=str(settings.web_dir)), name="static")

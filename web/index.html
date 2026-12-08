@@ -2,8 +2,16 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>万字识 OmniHan — 全能汉字识别与 10 万字查字台</title>
+  <meta name="theme-color" content="#f6f3ec" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="万字识" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/static/icons/favicon.svg" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/icons/apple-touch-icon.png" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
@@ -20,6 +28,7 @@
       <span class="pill" id="glyphStatus">向量库检测中…</span>
       <span class="pill" id="fontStatus">字库检测中…</span>
       <span class="pill" id="apiStatus">Gemini 检测中…</span>
+      <button type="button" class="pill pill-install hidden" id="pwaInstallBtn">安装 App</button>
     </div>
   </header>
 
