@@ -61,14 +61,14 @@ if [[ "${SERVICE_EXISTS}" == "false" ]]; then
   sleep 15
 fi
 
-echo "==> 正在构建并部署 ${SERVICE_NAME} 到 Google Cloud Run (${REGION}, 2Gi RAM / 2 vCPU)..."
+echo "==> 正在构建并部署 ${SERVICE_NAME} 到 Google Cloud Run (${REGION}, 2Gi RAM / 1 vCPU)..."
 gcloud run deploy "${SERVICE_NAME}" \
   --source . \
   --region "${REGION}" \
   --platform managed \
   --allow-unauthenticated \
   --memory 2Gi \
-  --cpu 2 \
+  --cpu 1 \
   --min-instances 0 \
   --max-instances 3 \
   --timeout 180 \
