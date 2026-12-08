@@ -81,6 +81,37 @@ ASSETS: list[dict[str, object]] = [
         "dest": "raw/xinhua_word.json",
         "unzip": False,
     },
+    {
+        "name": "Shuowen Seal Script (11k+ Xiaozhuan, Kaiyuan OFL + CNS11643 OGDL)",
+        "url": "https://github.com/Ivan666jjj/xiaozhuan-ime/releases/download/v1.0.3/xiaozhuan-ime-Rime-v1.0.3.zip",
+        "dest": "fonts/calligraphy/xiaozhuan-ime-Rime-v1.0.3.zip",
+        "unzip": True,
+        "keep_files": ["ShuowenSeal.ttf"],
+    },
+    {
+        "name": "UnYetgul Clerical Script (Lishu, GPL v2)",
+        "url": "https://mirrors.ctan.org/fonts/unfonts-extra/UnYetgul.ttf",
+        "dest": "fonts/calligraphy/UnYetgul.ttf",
+        "unzip": False,
+    },
+    {
+        "name": "Ma Shan Zheng Regular Brush Script (Kaishu, SIL OFL)",
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/mashanzheng/MaShanZheng-Regular.ttf",
+        "dest": "fonts/calligraphy/MaShanZheng-Regular.ttf",
+        "unzip": False,
+    },
+    {
+        "name": "Zhi Mang Xing Running Script (Xingshu, SIL OFL)",
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/zhimangxing/ZhiMangXing-Regular.ttf",
+        "dest": "fonts/calligraphy/ZhiMangXing-Regular.ttf",
+        "unzip": False,
+    },
+    {
+        "name": "Liu Jian Mao Cao Cursive Script (Caoshu, SIL OFL)",
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/liujianmaocao/LiuJianMaoCao-Regular.ttf",
+        "dest": "fonts/calligraphy/LiuJianMaoCao-Regular.ttf",
+        "unzip": False,
+    },
 ]
 
 

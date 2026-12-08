@@ -303,15 +303,25 @@
   });
 
   // Font style switcher (Sans / Serif / Kai)
+  function applyModernHeroFont(styleKey) {
+    currentFontStyle = styleKey;
+    const hero = $("heroGlyph");
+    hero.style.fontFamily = "";
+    hero.classList.remove("font-sans", "font-serif", "font-kai");
+    hero.classList.add(`font-${currentFontStyle}`);
+    if (currentCharInfo) {
+      hero.textContent = currentCharInfo.char;
+    }
+    $("heroScriptTag").classList.add("hidden");
+    $("calligraphyGrid").querySelectorAll(".callig-card").forEach((c) => c.classList.remove("active"));
+  }
+
   $("fontSwitcher").addEventListener("click", (e) => {
     const chip = e.target.closest(".chip");
     if (!chip) return;
     $("fontSwitcher").querySelectorAll(".chip").forEach((c) => c.classList.remove("active"));
     chip.classList.add("active");
-    currentFontStyle = chip.dataset.font;
-    const hero = $("heroGlyph");
-    hero.classList.remove("font-sans", "font-serif", "font-kai");
-    hero.classList.add(`font-${currentFontStyle}`);
+    applyModernHeroFont(chip.dataset.font);
   });
 
   // 3. Image upload, mobile camera, paste (Cmd+V), cropper & auto box detection
@@ -882,6 +892,64 @@
     }
   }
 
+  function renderCalligraphyPanel(info) {
+    const grid = $("calligraphyGrid");
+    const wrap = $("calligraphyWrap");
+    grid.innerHTML = "";
+    const scripts = info.calligraphy || [];
+    if (!scripts.length) {
+      wrap.classList.add("hidden");
+      return;
+    }
+    wrap.classList.remove("hidden");
+
+    scripts.forEach((sc) => {
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = `callig-card${sc.available ? "" : " disabled"}`;
+      card.title = sc.available
+        ? `${sc.label} · ${sc.font_name}${sc.via ? `（以${sc.via}体「${sc.display_char}」呈现）` : ""} — 点击放大赏析`
+        : `${sc.label}（${sc.font_name}）暂未收录此字`;
+
+      if (sc.available) {
+        const viaHtml = sc.via ? `<span class="callig-via">${sc.via}</span>` : "";
+        card.innerHTML = `
+          ${viaHtml}
+          <div class="callig-glyph" style="font-family: '${sc.font_family}', serif;">${sc.display_char}</div>
+          <div class="callig-label">${sc.label}</div>
+          <div class="callig-era">${sc.era}</div>
+        `;
+        card.addEventListener("click", () => {
+          const isAlreadyActive = card.classList.contains("active");
+          grid.querySelectorAll(".callig-card").forEach((c) => c.classList.remove("active"));
+          if (isAlreadyActive) {
+            applyModernHeroFont(currentFontStyle);
+            $("fontSwitcher").querySelectorAll(".chip").forEach((c) => {
+              c.classList.toggle("active", c.dataset.font === currentFontStyle);
+            });
+            return;
+          }
+          card.classList.add("active");
+          $("fontSwitcher").querySelectorAll(".chip").forEach((c) => c.classList.remove("active"));
+          const hero = $("heroGlyph");
+          hero.textContent = sc.display_char;
+          hero.style.fontFamily = `'${sc.font_family}', serif`;
+          const tag = $("heroScriptTag");
+          tag.textContent = sc.via ? `${sc.label}·${sc.via}` : sc.label;
+          tag.classList.remove("hidden");
+        });
+      } else {
+        card.disabled = true;
+        card.innerHTML = `
+          <div class="callig-glyph missing">未收录</div>
+          <div class="callig-label">${sc.label}</div>
+          <div class="callig-era">${sc.era}</div>
+        `;
+      }
+      grid.appendChild(card);
+    });
+  }
+
   function renderCharCard(info, reason = "", containing = [], saveHist = true) {
     currentCharInfo = info;
     if (saveHist) {
@@ -889,10 +957,15 @@
     }
     updateFavButton();
 
+    applyModernHeroFont(currentFontStyle);
+    $("fontSwitcher").querySelectorAll(".chip").forEach((c) => {
+      c.classList.toggle("active", c.dataset.font === currentFontStyle);
+    });
     $("heroGlyph").textContent = info.char;
     $("heroPinyin").textContent = info.pinyin || "（暂无标准普通话读音）";
     $("heroHex").textContent = info.hex;
     $("heroBlock").textContent = info.block;
+    renderCalligraphyPanel(info);
 
     const reasonEl = $("heroReason");
     if (reason) {

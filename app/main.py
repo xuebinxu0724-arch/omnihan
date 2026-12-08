@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from app.calligraphy import CalligraphyService
 from app.config import get_settings
 from app.dictionary import DictionaryService
 from app.engines.glyph_search import GlyphSearchEngine
@@ -86,6 +87,41 @@ FONT_MANIFEST: list[dict[str, str]] = [
         "style": "fallback-serif",
         "label": "字雲 Jigmo3 (Ext G-I)",
     },
+    {
+        "family": "OmniCalligSeal",
+        "path": "calligraphy/ShuowenSeal.ttf",
+        "weight": "400",
+        "style": "calligraphy",
+        "label": "说文小篆 (开元/全字库)",
+    },
+    {
+        "family": "OmniCalligClerical",
+        "path": "calligraphy/UnYetgul.ttf",
+        "weight": "400",
+        "style": "calligraphy",
+        "label": "古隶 UnYetgul",
+    },
+    {
+        "family": "OmniCalligRegular",
+        "path": "calligraphy/MaShanZheng-Regular.ttf",
+        "weight": "400",
+        "style": "calligraphy",
+        "label": "钟齐马善政毛笔楷书",
+    },
+    {
+        "family": "OmniCalligRunning",
+        "path": "calligraphy/ZhiMangXing-Regular.ttf",
+        "weight": "400",
+        "style": "calligraphy",
+        "label": "钟齐志莽行书",
+    },
+    {
+        "family": "OmniCalligCursive",
+        "path": "calligraphy/LiuJianMaoCao-Regular.ttf",
+        "weight": "400",
+        "style": "calligraphy",
+        "label": "钟齐流江毛草",
+    },
 ]
 
 
@@ -129,11 +165,12 @@ def create_app() -> FastAPI:
     dict_svc = DictionaryService(settings.db_path)
     glyph_engine = GlyphSearchEngine(settings.glyph_index_path)
     ocr_engine = LocalOCREngine()
+    callig_svc = CalligraphyService(settings.fonts_dir)
 
     app = FastAPI(
         title="万字识 OmniHan",
-        description="全能汉字识别与查字系统（10 万字开源全字库 + 10 万字形向量检索 + RapidOCR 切框 + Unihan/IDS/说文离线字典 + Gemini 多模态识别）",
-        version="0.2.0",
+        description="全能汉字识别与查字系统（10 万字开源全字库 + 书法五体对照 + 10 万字形向量检索 + RapidOCR 切框 + Unihan/IDS/说文离线字典 + Gemini 多模态识别）",
+        version="0.3.0",
     )
     app.add_middleware(
         CORSMiddleware,
@@ -161,12 +198,19 @@ def create_app() -> FastAPI:
             )
         return result
 
+    def attach_calligraphy(info: dict[str, Any] | None) -> dict[str, Any] | None:
+        if info is None:
+            return None
+        info["calligraphy"] = callig_svc.resolve_for_char(info)
+        return info
+
     def enrich_glyph_matches(matches: list[dict[str, Any]]) -> list[dict[str, Any]]:
         chars = [m["char"] for m in matches]
         dmap = dict_svc.lookup_many(chars)
         for m in matches:
             info = dmap.get(m["char"])
             if info:
+                attach_calligraphy(info)
                 m["pinyin"] = info.get("pinyin", "")
                 m["block"] = info.get("block", "")
                 m["dict"] = info
@@ -179,7 +223,7 @@ def create_app() -> FastAPI:
         fonts = available_fonts()
         return {
             "status": "ok",
-            "version": "0.2.0",
+            "version": "0.3.0",
             "auth_required": bool(cur.access_code),
             "authenticated": authed,
             "cloud_run": cur.is_cloud_run,
@@ -188,6 +232,7 @@ def create_app() -> FastAPI:
             "gemini_pro_model": cur.gemini_pro_model,
             "local_ocr_available": ocr_engine.available,
             "glyph_index": glyph_engine.stats() if authed else {"available": glyph_engine.available, "unique_chars": 0},
+            "calligraphy": callig_svc.stats() if authed else {"ready": 0, "total": 5},
             "dictionary": dict_svc.stats() if authed else {"available": dict_svc.available, "total": 0},
             "fonts_available": sum(1 for f in fonts if f["available"]),
             "fonts_total": len(fonts),
@@ -225,7 +270,7 @@ def create_app() -> FastAPI:
 
     @app.get("/api/char/{char}", dependencies=[Depends(require_auth)])
     async def get_char(char: str) -> dict[str, Any]:
-        info = dict_svc.lookup_char(char)
+        info = attach_calligraphy(dict_svc.lookup_char(char))
         if not info:
             raise HTTPException(status_code=404, detail="字典库未就绪或字符不存在")
         related = dict_svc.search(char[0], mode="ids", limit=13)["items"]
@@ -315,7 +360,7 @@ def create_app() -> FastAPI:
                                 "char": ch,
                                 "confidence": box.get("confidence", 0.8),
                                 "reason": "离线 RapidOCR 识别",
-                                "dict": dict_svc.lookup_char(ch),
+                                "dict": attach_calligraphy(dict_svc.lookup_char(ch)),
                             }
                         )
                         if len(candidates) >= 5:
@@ -333,7 +378,7 @@ def create_app() -> FastAPI:
                             "char": ch,
                             "confidence": gm["similarity"],
                             "reason": f"10 万字形向量检索（相似度 {round(gm['similarity'] * 100)}%）",
-                            "dict": gm.get("dict") or dict_svc.lookup_char(ch),
+                            "dict": gm.get("dict") or attach_calligraphy(dict_svc.lookup_char(ch)),
                         }
                     )
                 if len(candidates) >= 5:
@@ -383,7 +428,7 @@ def create_app() -> FastAPI:
         dict_map = dict_svc.lookup_many(cand_chars)
         for cand in vlm_result.get("candidates", []):
             ch = cand["char"]
-            cand["dict"] = dict_map.get(ch) or dict_svc.lookup_char(ch)
+            cand["dict"] = attach_calligraphy(dict_map.get(ch) or dict_svc.lookup_char(ch))
 
         ids_hint = vlm_result.get("ids_hint", "")
         ids_matches: list[dict[str, Any]] = []

@@ -210,6 +210,7 @@
       <div class="char-card" id="charCard">
         <div class="char-hero">
           <div class="mizige-box">
+            <span class="mizige-script-tag hidden" id="heroScriptTag"></span>
             <div class="glyph-display font-sans" id="heroGlyph">萬</div>
           </div>
           <div class="hero-meta">
@@ -232,6 +233,15 @@
               <button type="button" class="btn ghost small" id="favToggleBtn">☆ 收藏</button>
             </div>
           </div>
+        </div>
+
+        <!-- Five-Script Calligraphy Evolution Panel -->
+        <div class="calligraphy-wrap" id="calligraphyWrap">
+          <div class="callig-head">
+            <span class="meta-label" style="margin:0;">书法五体演变对照（篆 → 隶 → 楷 → 行 → 草）</span>
+            <span class="callig-tip">点击任意书体可在上方米字格放大赏析</span>
+          </div>
+          <div class="callig-grid" id="calligraphyGrid"></div>
         </div>
 
         <div class="meta-grid">
@@ -276,6 +286,10 @@
       </div>
     </section>
   </main>
+
+  <footer class="site-footer">
+    <span>开源字库致谢：Noto CJK · Plangothic 遍黑体 · Jigmo 字雲 · 霞鹜文楷 · 开元小篆 (OFL) · 數位發展部 CNS11643 中文標準交換碼全字庫網站 (https://www.cns11643.gov.tw) · UnYetgul (GPL) · 钟齐毛笔书法系列 (Google Fonts OFL)</span>
+  </footer>
 
   <div class="auth-overlay hidden" id="authOverlay">
     <div class="auth-card">
