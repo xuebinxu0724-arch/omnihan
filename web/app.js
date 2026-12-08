@@ -180,7 +180,23 @@
           ? `字库 ${healthRes.dictionary.total.toLocaleString()} 字 · 中文 ${zhCnt.toLocaleString()}`
           : `离线字库 ${healthRes.dictionary.total.toLocaleString()} 字`;
         dictEl.classList.add("ok");
-        loadAndRenderChar("萬", "", false);
+        const urlParams = new URLSearchParams(window.location.search);
+        const paramChar = (urlParams.get("char") || "").trim();
+        const paramQ = (urlParams.get("q") || "").trim();
+        if (paramChar) {
+          const firstCp = Array.from(paramChar)[0];
+          loadAndRenderChar(firstCp, "", true);
+        } else if (paramQ) {
+          const searchTab = document.querySelector('.tab[data-tab="search"]');
+          if (searchTab) searchTab.click();
+          $("searchInput").value = paramQ;
+          runSearch();
+          if (Array.from(paramQ).length === 1) {
+            loadAndRenderChar(paramQ, "", true);
+          }
+        } else {
+          loadAndRenderChar("萬", "", false);
+        }
       } else {
         dictEl.textContent = "离线字典未构建";
         dictEl.classList.add("warn");

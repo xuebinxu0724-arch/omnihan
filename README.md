@@ -40,8 +40,23 @@ gcloud config set project 你的PROJECT_ID && cd ~/omnihan && git pull && ./scri
 
 ---
 
+## Mac 全局截屏直连云端（零本地字库，约 12 KB）
+
+无需克隆仓库，直接在 Mac 终端一键安装 `omnihan-snap` 命令与原生「快速操作」服务：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/xuebinxu0724-arch/omnihan/main/mac/install_mac_shortcut.sh | OMNIHAN_URL="你的CloudRun地址" OMNIHAN_ACCESS_CODE="你的口令" bash
+```
+
+安装完成后，在 **系统设置 → 键盘 → 键盘快捷键 → 服务 → 通用** 中给「万字识截屏识字」绑定任意全局快捷键（如 `⌥⌘O`）：
+- 按快捷键框选屏幕任意生僻字 / 书法 / 碑帖，自动直连云端识别并将结果复制到剪贴板；
+- 弹出系统原生字卡（读音 / 码位 / 笔画 / 中文释义 / 候选字），点「打开完整字卡」直跳网页版书法五体页；
+- 自动探测本机代理状态（开启代理自动走代理，关闭代理自动直连），临时截图用完即删。
+
+---
+
 ## 路线图
 
 - **Phase 1 & 1.5（已完成）**：10 万字全字库资产包 + 102,999 字 Unihan/IDS/说文中文词典 + Gemini 多模态识字 + 手机拍照与生僻字收藏本 + Cloud Run 生产部署。
 - **Phase 2（已完成）**：10 万字形视觉向量检索库 + RapidOCR 整页自动切框 + 极速/Pro/纯离线三引擎切换 + `503` 自动重试。
-- **Phase 3（进行中）**：✅ **书法五体演变对照（篆/隶/楷/行/草）**；待续：PWA 手机原生 App 化 + Mac 全局截屏快捷键直达。
+- **Phase 3（进行中）**：✅ **书法五体演变对照（篆/隶/楷/行/草）** + ✅ **Mac 全局截屏直连快捷键**；待续：PWA 手机原生 App 化。
