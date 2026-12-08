@@ -10,16 +10,17 @@ from typing import Any
 import uvicorn
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response as FastAPIResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from app.calligraphy import CalligraphyService
 from app.config import get_settings
+from app.daily import build_daily_payload, render_evolution_strip_png
 from app.dictionary import DictionaryService
 from app.engines.glyph_search import GlyphSearchEngine
 from app.engines.local_ocr import LocalOCREngine
-from app.engines.vlm_gemini import recognize_with_gemini
+from app.engines.vlm_gemini import analyze_classical_text, recognize_with_gemini
 
 AUTH_COOKIE_NAME = "omnihan_auth"
 
@@ -88,6 +89,20 @@ FONT_MANIFEST: list[dict[str, str]] = [
         "label": "字雲 Jigmo3 (Ext G-I)",
     },
     {
+        "family": "OmniCalligOracle",
+        "path": "calligraphy/Oracular-Regular.ttf",
+        "weight": "400",
+        "style": "calligraphy",
+        "label": "镜原甲骨 Oracular (SIL OFL)",
+    },
+    {
+        "family": "OmniCalligBronze",
+        "path": "calligraphy/JFZSKSealScript.ttf",
+        "weight": "400",
+        "style": "calligraphy",
+        "label": "敬峰中山王篆 金文 (SIL OFL)",
+    },
+    {
         "family": "OmniCalligSeal",
         "path": "calligraphy/ShuowenSeal.ttf",
         "weight": "400",
@@ -139,6 +154,11 @@ class LoginPayload(BaseModel):
     code: str
 
 
+class ClassicalTextPayload(BaseModel):
+    text: str
+    engine: str = "hybrid"
+
+
 def _sign_token(access_code: str) -> str:
     return hmac.new(
         access_code.encode("utf-8"),
@@ -169,8 +189,8 @@ def create_app() -> FastAPI:
 
     app = FastAPI(
         title="万字识 OmniHan",
-        description="全能汉字识别与查字系统（10 万字开源全字库 + 书法五体对照 + 10 万字形向量检索 + RapidOCR 切框 + Unihan/IDS/说文离线字典 + Gemini 多模态识别）",
-        version="0.4.0",
+        description="全能汉字识别与查字系统（10 万字开源全字库 + 汉字七体演变 + 笔顺动画 + 古籍竖排句读译文 + 10 万字形向量检索 + RapidOCR + Gemini）",
+        version="0.5.0",
     )
     app.add_middleware(
         CORSMiddleware,
@@ -202,6 +222,8 @@ def create_app() -> FastAPI:
         if info is None:
             return None
         info["calligraphy"] = callig_svc.resolve_for_char(info)
+        variants = list(info.get("simplified") or []) + list(info.get("traditional") or [])
+        info["has_strokes"] = dict_svc.has_strokes(info["char"], variants=variants)
         return info
 
     def enrich_glyph_matches(matches: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -223,7 +245,7 @@ def create_app() -> FastAPI:
         fonts = available_fonts()
         return {
             "status": "ok",
-            "version": "0.4.0",
+            "version": "0.5.0",
             "auth_required": bool(cur.access_code),
             "authenticated": authed,
             "cloud_run": cur.is_cloud_run,
@@ -232,7 +254,7 @@ def create_app() -> FastAPI:
             "gemini_pro_model": cur.gemini_pro_model,
             "local_ocr_available": ocr_engine.available,
             "glyph_index": glyph_engine.stats() if authed else {"available": glyph_engine.available, "unique_chars": 0},
-            "calligraphy": callig_svc.stats() if authed else {"ready": 0, "total": 5},
+            "calligraphy": callig_svc.stats() if authed else {"ready": 0, "total": 7},
             "dictionary": dict_svc.stats() if authed else {"available": dict_svc.available, "total": 0},
             "fonts_available": sum(1 for f in fonts if f["available"]),
             "fonts_total": len(fonts),
@@ -268,14 +290,92 @@ def create_app() -> FastAPI:
     async def list_fonts() -> dict[str, Any]:
         return {"fonts": available_fonts()}
 
+    def _stroke_fallbacks(info: dict[str, Any] | None) -> list[tuple[str, str]]:
+        if not info:
+            return []
+        fb: list[tuple[str, str]] = []
+        fb.extend((c, "简") for c in (info.get("simplified") or []))
+        fb.extend((c, "繁") for c in (info.get("traditional") or []))
+        return fb
+
     @app.get("/api/char/{char}", dependencies=[Depends(require_auth)])
     async def get_char(char: str) -> dict[str, Any]:
         info = attach_calligraphy(dict_svc.lookup_char(char))
         if not info:
             raise HTTPException(status_code=404, detail="字典库未就绪或字符不存在")
+        stroke_data = dict_svc.lookup_strokes(info["char"], fallback_chars=_stroke_fallbacks(info))
+        info["has_strokes"] = stroke_data is not None
         related = dict_svc.search(char[0], mode="ids", limit=13)["items"]
         related = [r for r in related if r["char"] != char[0]][:12]
         return {"item": info, "containing": related}
+
+    @app.get("/api/strokes/{char}", dependencies=[Depends(require_auth)])
+    async def get_strokes(char: str) -> dict[str, Any]:
+        info = dict_svc.lookup_char(char)
+        stroke_data = dict_svc.lookup_strokes(char[0], fallback_chars=_stroke_fallbacks(info))
+        if not stroke_data:
+            raise HTTPException(status_code=404, detail="该字暂未收录标准笔顺矢量数据")
+        return stroke_data
+
+    @app.post("/api/classical-analyze", dependencies=[Depends(require_auth)])
+    async def classical_analyze(payload: ClassicalTextPayload) -> JSONResponse:
+        cur_settings = get_settings()
+        selected_model = cur_settings.gemini_pro_model if payload.engine == "pro" else cur_settings.gemini_model
+        try:
+            res = await analyze_classical_text(
+                payload.text,
+                api_key=cur_settings.gemini_api_key,
+                model=selected_model,
+                api_base=cur_settings.gemini_api_base,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"古文句读翻译失败：{exc}") from exc
+        return JSONResponse(res)
+
+    @app.get("/api/daily", dependencies=[Depends(require_auth)])
+    async def daily_char(
+        date: str = Query("", description="可选日期 YYYY-MM-DD，默认北京时间今天"),
+        char: str = Query("", description="可选指定汉字"),
+        offset: int = Query(0, ge=-365, le=365, description="每日一字轮播偏移量"),
+    ) -> dict[str, Any]:
+        return build_daily_payload(
+            dict_svc,
+            callig_svc,
+            date_str=date,
+            char_override=char,
+            offset=offset,
+        )
+
+    @app.get("/api/daily/strip.png", dependencies=[Depends(require_auth)])
+    async def daily_strip_png(
+        date: str = Query(""),
+        char: str = Query(""),
+        offset: int = Query(0, ge=-365, le=365),
+        theme: str = Query("dark", pattern="^(dark|light)$"),
+    ) -> FastAPIResponse:
+        cur_settings = get_settings()
+        payload = build_daily_payload(
+            dict_svc,
+            callig_svc,
+            date_str=date,
+            char_override=char,
+            offset=offset,
+        )
+        png_bytes = await asyncio.to_thread(
+            render_evolution_strip_png,
+            cur_settings.fonts_dir,
+            payload["scripts"],
+            theme=theme,
+        )
+        return FastAPIResponse(
+            content=png_bytes,
+            media_type="image/png",
+            headers={"Cache-Control": "public, max-age=3600"},
+        )
 
     @app.get("/api/search", dependencies=[Depends(require_auth)])
     async def search_chars(

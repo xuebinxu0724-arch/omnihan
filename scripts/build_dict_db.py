@@ -9,6 +9,7 @@ import re
 import sqlite3
 import unicodedata
 import zipfile
+import zlib
 from collections import defaultdict
 from pathlib import Path
 
@@ -273,10 +274,48 @@ def extract_components(ids_seqs: list[str]) -> str:
     return "".join(comps)
 
 
-def build_db(unihan_zip: Path, ids_path: Path, xinhua_path: Path, db_path: Path) -> None:
+def load_strokes(strokes_path: Path) -> list[tuple[str, int, bytes]]:
+    rows: list[tuple[str, int, bytes]] = []
+    if not strokes_path.exists():
+        print(f"  [warn] {strokes_path} not found, skipping stroke-order data")
+        return rows
+    print(f"  [parse] {strokes_path.name}")
+    seen: set[str] = set()
+    with strokes_path.open("r", encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            ch = str(obj.get("character", "")).strip()
+            strokes = obj.get("strokes") or []
+            medians = obj.get("medians") or []
+            if len(ch) != 1 or not strokes or ch in seen:
+                continue
+            seen.add(ch)
+            blob = zlib.compress(
+                json.dumps({"s": strokes, "m": medians}, separators=(",", ":")).encode("utf-8"),
+                level=6,
+            )
+            rows.append((ch, len(strokes), blob))
+    print(f"  [info] loaded {len(rows):,} stroke-order graphics")
+    return rows
+
+
+def build_db(
+    unihan_zip: Path,
+    ids_path: Path,
+    xinhua_path: Path,
+    strokes_path: Path,
+    db_path: Path,
+) -> None:
     unihan = load_unihan(unihan_zip)
     ids_map = load_ids(ids_path)
     zh_map = load_xinhua(xinhua_path)
+    stroke_rows = load_strokes(strokes_path)
     all_cps = sorted(set(unihan.keys()) | set(ids_map.keys()) | set(zh_map.keys()))
     print(f"==> Building SQLite database for {len(all_cps):,} characters...")
 
@@ -323,6 +362,12 @@ def build_db(unihan_zip: Path, ids_path: Path, xinhua_path: Path, db_path: Path)
         CREATE INDEX idx_radical ON characters(radical_num, total_strokes);
         CREATE INDEX idx_total_strokes ON characters(total_strokes);
         CREATE INDEX idx_frequency ON characters(frequency);
+
+        CREATE TABLE strokes (
+            char TEXT PRIMARY KEY,
+            stroke_count INTEGER NOT NULL,
+            data_zlib BLOB NOT NULL
+        );
         """
     )
 
@@ -395,11 +440,19 @@ def build_db(unihan_zip: Path, ids_path: Path, xinhua_path: Path, db_path: Path)
         """,
         rows,
     )
+    if stroke_rows:
+        cur.executemany(
+            "INSERT INTO strokes (char, stroke_count, data_zlib) VALUES (?, ?, ?)",
+            stroke_rows,
+        )
     conn.commit()
     cur.execute("VACUUM")
     conn.close()
     tmp_db.replace(db_path)
-    print(f"==> Built {db_path} ({db_path.stat().st_size / 1048576:.1f} MB, {len(rows):,} entries)")
+    print(
+        f"==> Built {db_path} ({db_path.stat().st_size / 1048576:.1f} MB, "
+        f"{len(rows):,} entries, {len(stroke_rows):,} stroke diagrams)"
+    )
 
 
 if __name__ == "__main__":
@@ -407,5 +460,6 @@ if __name__ == "__main__":
         RAW_DIR / "Unihan.zip",
         RAW_DIR / "IDS.TXT",
         RAW_DIR / "xinhua_word.json",
+        RAW_DIR / "makemeahanzi_graphics.txt",
         DB_PATH,
     )

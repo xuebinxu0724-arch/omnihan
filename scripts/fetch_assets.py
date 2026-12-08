@@ -112,6 +112,27 @@ ASSETS: list[dict[str, object]] = [
         "dest": "fonts/calligraphy/LiuJianMaoCao-Regular.ttf",
         "unzip": False,
     },
+    {
+        "name": "Oracular Shang Oracle Bone Script (Jiaguwen, SIL OFL 1.1)",
+        "url": "https://oracular.azurewebsites.net/fonts/default/Oracular-Regular.woff",
+        "dest": "fonts/calligraphy/Oracular-Regular.woff",
+        "unzip": False,
+        "postprocess": "subset_oracular",
+        "final_dest": "fonts/calligraphy/Oracular-Regular.ttf",
+    },
+    {
+        "name": "JFZSKSealScript Zhongshan Bronze Script v3 (Jinwen, SIL OFL 1.1)",
+        "url": "https://raw.githubusercontent.com/SuperMate-Ai/JFZSKSealScript/main/fonts/JFZSKSealScript_V3.ttf",
+        "dest": "fonts/calligraphy/JFZSKSealScript.ttf",
+        "unzip": False,
+        "postprocess": "normalize_bronze_metrics",
+    },
+    {
+        "name": "Make Me a Hanzi Stroke Order Graphics (9,574 chars, Arphic PL)",
+        "url": "https://raw.githubusercontent.com/skishore/makemeahanzi/master/graphics.txt",
+        "dest": "raw/makemeahanzi_graphics.txt",
+        "unzip": False,
+    },
 ]
 
 
@@ -153,6 +174,39 @@ def extract_zip(zip_path: Path, keep_files: list[str] | None, runtime_only: bool
         zip_path.unlink(missing_ok=True)
 
 
+def run_postprocess(kind: str, src: Path, final_dest: Path | None) -> None:
+    if kind == "subset_oracular":
+        out = final_dest or src.with_suffix(".ttf")
+        if out.is_file() and out.stat().st_size > 0:
+            src.unlink(missing_ok=True)
+            return
+        from fontTools.subset import main as subset_main
+
+        subset_main([
+            str(src),
+            "--unicodes=U+3400-9FFF,U+F900-FAFF,U+20000-3FFFF",
+            f"--output-file={out}",
+            "--no-hinting",
+            "--drop-tables+=DSIG",
+        ])
+        src.unlink(missing_ok=True)
+        print(f"  [subset] {out.relative_to(ROOT)} ({out.stat().st_size / 1048576:.2f} MB)")
+    elif kind == "normalize_bronze_metrics":
+        from fontTools.ttLib import TTFont
+
+        tt = TTFont(src)
+        if tt["OS/2"].sTypoAscender > 1200:
+            tt["OS/2"].sTypoAscender = 1040
+            tt["OS/2"].sTypoDescender = -352
+            tt["OS/2"].usWinAscent = 1060
+            tt["OS/2"].usWinDescent = 352
+            tt["hhea"].ascent = 1060
+            tt["hhea"].descent = -352
+            tt.save(src)
+            print(f"  [metrics] normalized {src.relative_to(ROOT)}")
+        tt.close()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Fetch OmniHan open-source fonts and dictionaries.")
     parser.add_argument(
@@ -168,7 +222,11 @@ def main() -> None:
         name = str(item["name"])
         url = str(item["url"])
         dest = DATA_DIR / str(item["dest"])
+        final_dest = DATA_DIR / str(item["final_dest"]) if item.get("final_dest") else None
         print(f"==> {name}")
+        if final_dest and final_dest.is_file() and final_dest.stat().st_size > 0:
+            print(f"  [skip] {final_dest.relative_to(ROOT)} already exists")
+            continue
         download(url, dest)
         if item.get("unzip"):
             keep_files = item.get("keep_files")
@@ -177,6 +235,8 @@ def main() -> None:
                 keep_files=list(keep_files) if isinstance(keep_files, list) else None,
                 runtime_only=args.runtime_only,
             )
+        if item.get("postprocess"):
+            run_postprocess(str(item["postprocess"]), dest, final_dest)
     print("All assets ready.")
 
 

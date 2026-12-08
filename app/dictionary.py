@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 import unicodedata
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -60,6 +62,8 @@ class DictionaryService:
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
         self._has_zh_col: bool | None = None
+        self._has_strokes_tbl: bool | None = None
+        self._stroke_chars: set[str] | None = None
 
     @property
     def available(self) -> bool:
@@ -75,6 +79,30 @@ class DictionaryService:
             cols = {r[1] for r in conn.execute("PRAGMA table_info(characters)").fetchall()}
             self._has_zh_col = "zh_explanation" in cols
         return self._has_zh_col
+
+    def _check_strokes_table(self, conn: sqlite3.Connection) -> bool:
+        if self._has_strokes_tbl is None:
+            row = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='strokes'"
+            ).fetchone()
+            self._has_strokes_tbl = row is not None
+        return self._has_strokes_tbl
+
+    def has_strokes(self, ch: str, variants: list[str] | None = None) -> bool:
+        if not ch or not self.available:
+            return False
+        if self._stroke_chars is None:
+            with self._connect() as conn:
+                if self._check_strokes_table(conn):
+                    self._stroke_chars = {r[0] for r in conn.execute("SELECT char FROM strokes").fetchall()}
+                else:
+                    self._stroke_chars = set()
+        if ch[0] in self._stroke_chars:
+            return True
+        for v in variants or []:
+            if v and v[0] in self._stroke_chars:
+                return True
+        return False
 
     @staticmethod
     def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
@@ -109,12 +137,17 @@ class DictionaryService:
 
     def stats(self) -> dict[str, Any]:
         if not self.available:
-            return {"available": False, "total": 0, "zh_total": 0, "blocks": []}
+            return {"available": False, "total": 0, "zh_total": 0, "stroke_total": 0, "blocks": []}
         with self._connect() as conn:
             total = conn.execute("SELECT COUNT(*) FROM characters").fetchone()[0]
             zh_total = (
                 conn.execute("SELECT COUNT(*) FROM characters WHERE zh_explanation != ''").fetchone()[0]
                 if self._check_zh_col(conn)
+                else 0
+            )
+            stroke_total = (
+                conn.execute("SELECT COUNT(*) FROM strokes").fetchone()[0]
+                if self._check_strokes_table(conn)
                 else 0
             )
             blocks = [
@@ -123,7 +156,43 @@ class DictionaryService:
                     "SELECT block, COUNT(*) AS cnt FROM characters GROUP BY block ORDER BY cnt DESC"
                 ).fetchall()
             ]
-        return {"available": True, "total": total, "zh_total": zh_total, "blocks": blocks}
+        return {
+            "available": True,
+            "total": total,
+            "zh_total": zh_total,
+            "stroke_total": stroke_total,
+            "blocks": blocks,
+        }
+
+    def lookup_strokes(self, ch: str, fallback_chars: list[tuple[str, str]] | None = None) -> dict[str, Any] | None:
+        """Return MakeMeAHanzi stroke SVG paths and medians for a character (with optional variant fallback)."""
+        if not ch or not self.available:
+            return None
+        target = ch[0]
+        candidates: list[tuple[str, str]] = [(target, "")]
+        if fallback_chars:
+            for fch, via in fallback_chars:
+                if fch and fch[0] != target:
+                    candidates.append((fch[0], via))
+        with self._connect() as conn:
+            if not self._check_strokes_table(conn):
+                return None
+            for cand_ch, via in candidates:
+                row = conn.execute(
+                    "SELECT char, stroke_count, data_zlib FROM strokes WHERE char = ?",
+                    (cand_ch,),
+                ).fetchone()
+                if row:
+                    payload = json.loads(zlib.decompress(row["data_zlib"]).decode("utf-8"))
+                    return {
+                        "char": row["char"],
+                        "requested": target,
+                        "via": via,
+                        "count": row["stroke_count"],
+                        "strokes": payload.get("s", []),
+                        "medians": payload.get("m", []),
+                    }
+        return None
 
     def lookup_char(self, ch: str) -> dict[str, Any] | None:
         if not ch or not self.available:

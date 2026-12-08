@@ -1,4 +1,4 @@
-const SHELL_CACHE = "omnihan-shell-v0.4.0";
+const SHELL_CACHE = "omnihan-shell-v0.5.0";
 const FONT_CACHE = "omnihan-fonts-v1";
 const PRECACHE_URLS = [
   "/",

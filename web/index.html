@@ -74,6 +74,7 @@
             <button type="button" class="chip active" data-mode="general">日常通用</button>
             <button type="button" class="chip" data-mode="rare">生僻 / 异体</button>
             <button type="button" class="chip" data-mode="ancient">古籍 / 碑帖</button>
+            <button type="button" class="chip" data-mode="classical_vertical">古籍竖排 · 句读译文</button>
             <button type="button" class="chip" data-mode="calligraphy">书法 / 行草</button>
           </div>
 
@@ -188,10 +189,39 @@
             <strong>完整识别文本</strong>
             <span class="fulltext-tip">（点击任意汉字即查详情）</span>
           </div>
-          <button type="button" class="btn ghost small" id="copyFullTextBtn">复制全文</button>
+          <div class="fulltext-actions">
+            <button type="button" class="btn secondary small" id="classicalAnalyzeBtn">古文句读 · 译文</button>
+            <button type="button" class="btn ghost small" id="copyFullTextBtn">复制全文</button>
+          </div>
         </div>
         <div class="fulltext-body font-sans" id="fullTextBody"></div>
         <div class="fulltext-summary" id="fullTextSummary"></div>
+      </div>
+
+      <!-- Classical Vertical Restoration, Punctuation (句读) & Vernacular Translation -->
+      <div class="classical-card hidden" id="classicalCard">
+        <div class="classical-head">
+          <div>
+            <strong>古籍句读 · 白话译文</strong>
+            <span class="badge code" id="classicalOrderBadge">竖排还原</span>
+          </div>
+          <div class="classical-actions">
+            <button type="button" class="btn ghost small" id="toggleVerticalBtn">竖排宣纸</button>
+            <button type="button" class="btn ghost small" id="copyClassicalBtn">复制译文</button>
+          </div>
+        </div>
+        <div class="classical-section">
+          <div class="classical-sublabel">标点句读版（点字即查七体字卡）</div>
+          <div class="classical-punct font-serif" id="classicalPunct"></div>
+        </div>
+        <div class="classical-section" id="classicalVernWrap">
+          <div class="classical-sublabel">现代白话译文</div>
+          <div class="classical-vern" id="classicalVern"></div>
+        </div>
+        <div class="classical-section hidden" id="classicalNotesWrap">
+          <div class="classical-sublabel">疑难字词 / 通假简注</div>
+          <ul class="classical-notes" id="classicalNotes"></ul>
+        </div>
       </div>
     </section>
 
@@ -218,9 +248,12 @@
       <!-- Main Character Detail Card -->
       <div class="char-card" id="charCard">
         <div class="char-hero">
-          <div class="mizige-box">
+          <div class="mizige-box" id="mizigeBox">
             <span class="mizige-script-tag hidden" id="heroScriptTag"></span>
+            <span class="mizige-stroke-tag hidden" id="strokeProgressTag"></span>
             <div class="glyph-display font-sans" id="heroGlyph">萬</div>
+            <svg class="stroke-svg hidden" id="strokeSvg" viewBox="0 0 1024 1024" aria-label="笔顺动画"></svg>
+            <canvas class="trace-canvas hidden" id="traceCanvas" width="296" height="296"></canvas>
           </div>
           <div class="hero-meta">
             <div class="hero-top">
@@ -237,17 +270,21 @@
             </div>
             <div class="reason-callout hidden" id="heroReason"></div>
             <div class="copy-row">
-              <button type="button" class="btn secondary small" id="copyCharBtn">复制汉字</button>
-              <button type="button" class="btn ghost small" id="copyHexBtn">复制码位</button>
+              <button type="button" class="btn secondary small" id="speakMandarinBtn" title="朗读普通话读音">🔊 朗读</button>
+              <button type="button" class="btn ghost small hidden" id="speakCantoneseBtn" title="朗读粤语读音">粤</button>
+              <button type="button" class="btn secondary small hidden" id="strokeAnimBtn" title="在米字格播放动态笔顺">▶ 笔顺</button>
+              <button type="button" class="btn ghost small hidden" id="strokeTraceBtn" title="在米字格上直接描红临摹">✎ 描红</button>
+              <button type="button" class="btn ghost small" id="copyCharBtn">复制汉字</button>
+              <button type="button" class="btn ghost small" id="copyHexBtn">码位</button>
               <button type="button" class="btn ghost small" id="favToggleBtn">☆ 收藏</button>
             </div>
           </div>
         </div>
 
-        <!-- Five-Script Calligraphy Evolution Panel -->
+        <!-- Seven-Script Chinese Character Evolution Panel -->
         <div class="calligraphy-wrap" id="calligraphyWrap">
           <div class="callig-head">
-            <span class="meta-label" style="margin:0;">书法五体演变对照（篆 → 隶 → 楷 → 行 → 草）</span>
+            <span class="meta-label" style="margin:0;">汉字七体演变对照（甲骨 → 金文 → 篆 → 隶 → 楷 → 行 → 草）</span>
             <span class="callig-tip">点击任意书体可在上方米字格放大赏析</span>
           </div>
           <div class="callig-grid" id="calligraphyGrid"></div>
@@ -297,7 +334,7 @@
   </main>
 
   <footer class="site-footer">
-    <span>开源字库致谢：Noto CJK · Plangothic 遍黑体 · Jigmo 字雲 · 霞鹜文楷 · 开元小篆 (OFL) · 數位發展部 CNS11643 中文標準交換碼全字庫網站 (https://www.cns11643.gov.tw) · UnYetgul (GPL) · 钟齐毛笔书法系列 (Google Fonts OFL)</span>
+    <span>开源字库与笔顺致谢：Noto CJK · Plangothic 遍黑体 · Jigmo 字雲 · 霞鹜文楷 · 镜原甲骨 Oracular (OFL) · 敬峰中山王篆 JFZSKSealScript (OFL) · 开元小篆 (OFL) · 數位發展部 CNS11643 全字庫網站 (https://www.cns11643.gov.tw) · UnYetgul (GPL) · 钟齐毛笔书法系列 (OFL) · Make Me a Hanzi (Arphic PL)</span>
   </footer>
 
   <div class="auth-overlay hidden" id="authOverlay">

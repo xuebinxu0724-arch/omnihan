@@ -1086,13 +1086,13 @@ input:focus {
 
 .callig-grid {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 8px;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
 }
 
-@media (max-width: 560px) {
+@media (max-width: 720px) {
   .callig-grid {
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 
@@ -1101,7 +1101,7 @@ input:focus {
   border: 1.5px solid #dfd3bd;
   border-radius: 10px;
   background: #fffef9;
-  padding: 10px 4px 8px;
+  padding: 8px 2px 7px;
   text-align: center;
   cursor: pointer;
   transition: all 0.15s ease;
@@ -1109,7 +1109,7 @@ input:focus {
   flex-direction: column;
   align-items: center;
   justify-content: space-between;
-  min-height: 106px;
+  min-height: 98px;
 }
 
 .callig-card:hover:not(.disabled) {
@@ -1132,11 +1132,11 @@ input:focus {
 
 .callig-via {
   position: absolute;
-  top: 4px;
-  right: 4px;
-  font-size: 10px;
-  line-height: 1.2;
-  padding: 1px 4px;
+  top: 3px;
+  right: 3px;
+  font-size: 9.5px;
+  line-height: 1.15;
+  padding: 1px 3px;
   border-radius: 4px;
   background: var(--accent-soft);
   color: var(--accent);
@@ -1144,34 +1144,168 @@ input:focus {
 }
 
 .callig-glyph {
-  font-size: 46px;
+  font-size: 38px;
   line-height: 1.25;
   color: var(--ink);
-  min-height: 58px;
+  min-height: 50px;
   display: grid;
   place-items: center;
 }
 
 .callig-glyph.missing {
-  font-size: 12px;
+  font-size: 11px;
   color: var(--ink-muted);
   border: 1px dashed #cfc4b2;
   border-radius: 6px;
-  padding: 4px 8px;
-  min-height: 44px;
-  margin: 7px 0;
+  padding: 4px 5px;
+  min-height: 38px;
+  margin: 6px 0;
 }
 
 .callig-label {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 700;
   color: var(--ink);
   margin-top: 2px;
 }
 
 .callig-era {
-  font-size: 10.5px;
+  font-size: 10px;
   color: var(--ink-muted);
+}
+
+/* Stroke-order SVG animation & tracing overlay inside mizige-box */
+.stroke-svg,
+.trace-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 2;
+}
+
+.trace-canvas {
+  z-index: 3;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.mizige-stroke-tag {
+  position: absolute;
+  bottom: 6px;
+  right: 6px;
+  z-index: 4;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(30, 28, 26, 0.78);
+  color: #fff;
+}
+
+.copy-row {
+  flex-wrap: wrap;
+}
+
+.btn.active-toggle {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+
+/* Classical Vertical Restoration, Punctuation & Translation Card */
+.fulltext-actions,
+.classical-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.classical-card {
+  margin-top: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: #fbf8f1;
+  border: 1px solid #dfd3bd;
+}
+
+.classical-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.classical-head > div:first-child {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.classical-section {
+  margin-top: 10px;
+}
+
+.classical-sublabel {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ink-muted);
+  margin-bottom: 5px;
+}
+
+.classical-punct {
+  font-size: 18px;
+  line-height: 1.85;
+  color: var(--ink);
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #fffdf9;
+  border: 1px solid #e7decb;
+  word-break: break-all;
+}
+
+.classical-punct.vertical-mode {
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  overflow-x: auto;
+  max-height: 260px;
+  min-height: 160px;
+  width: 100%;
+  letter-spacing: 3px;
+  line-height: 2.1;
+  padding: 16px 14px;
+  background: repeating-linear-gradient(
+    to left,
+    #fffdf9 0,
+    #fffdf9 36px,
+    rgba(184, 59, 42, 0.14) 36px,
+    rgba(184, 59, 42, 0.14) 37px
+  );
+}
+
+.classical-vern {
+  font-size: 14px;
+  line-height: 1.75;
+  color: #2f2b27;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #fff;
+  border: 1px solid #ece3d2;
+}
+
+.classical-notes {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: #534c44;
+}
+
+.classical-notes li {
+  margin-bottom: 3px;
 }
 
 .site-footer {

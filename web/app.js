@@ -320,6 +320,9 @@
 
   // Font style switcher (Sans / Serif / Kai)
   function applyModernHeroFont(styleKey) {
+    if (typeof stopStrokeOverlay === "function") {
+      stopStrokeOverlay();
+    }
     currentFontStyle = styleKey;
     const hero = $("heroGlyph");
     hero.style.fontFamily = "";
@@ -733,22 +736,23 @@
     });
   });
 
-  function renderInteractiveFullText(text) {
-    lastFullText = text || "";
-    const container = $("fullTextBody");
+  let lastClassical = null;
+  let classicalVerticalMode = false;
+
+  function renderClickableChars(container, text, reasonLabel) {
     container.innerHTML = "";
-    for (const ch of Array.from(lastFullText)) {
+    for (const ch of Array.from(text || "")) {
       const cp = ch.codePointAt(0);
       if (cp >= 0x2e80 && cp !== 0x3000 && !(cp >= 0x3001 && cp <= 0x303f) && !(cp >= 0xff00 && cp <= 0xffef)) {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "ft-char";
         btn.textContent = ch;
-        btn.title = `点击查看「${ch}」字卡`;
+        btn.title = `点击查看「${ch}」七体字卡`;
         btn.addEventListener("click", () => {
           container.querySelectorAll(".ft-char").forEach((b) => b.classList.remove("active"));
           btn.classList.add("active");
-          loadAndRenderChar(ch, "来自完整识别文本点选");
+          loadAndRenderChar(ch, reasonLabel);
         });
         container.appendChild(btn);
       } else {
@@ -757,6 +761,55 @@
         span.textContent = ch;
         container.appendChild(span);
       }
+    }
+  }
+
+  function renderInteractiveFullText(text) {
+    lastFullText = text || "";
+    renderClickableChars($("fullTextBody"), lastFullText, "来自完整识别文本点选");
+  }
+
+  function renderClassicalCard(classical) {
+    const card = $("classicalCard");
+    if (!classical || !(classical.punctuated_text || classical.vernacular_zh)) {
+      lastClassical = null;
+      card.classList.add("hidden");
+      return;
+    }
+    lastClassical = classical;
+    card.classList.remove("hidden");
+    $("classicalOrderBadge").textContent = classical.reading_order || (classical.is_vertical ? "从右至左竖排" : "古文句读");
+    classicalVerticalMode = Boolean(classical.is_vertical);
+    const punctEl = $("classicalPunct");
+    punctEl.classList.toggle("vertical-mode", classicalVerticalMode);
+    $("toggleVerticalBtn").textContent = classicalVerticalMode ? "横排阅读" : "竖排宣纸";
+    renderClickableChars(
+      punctEl,
+      classical.punctuated_text || classical.original_text || "",
+      "来自古籍句读点选"
+    );
+
+    const vernWrap = $("classicalVernWrap");
+    if (classical.vernacular_zh) {
+      vernWrap.classList.remove("hidden");
+      $("classicalVern").textContent = classical.vernacular_zh;
+    } else {
+      vernWrap.classList.add("hidden");
+    }
+
+    const notesWrap = $("classicalNotesWrap");
+    const notesList = $("classicalNotes");
+    notesList.innerHTML = "";
+    const notes = classical.notes || [];
+    if (notes.length) {
+      notes.forEach((n) => {
+        const li = document.createElement("li");
+        li.textContent = n;
+        notesList.appendChild(li);
+      });
+      notesWrap.classList.remove("hidden");
+    } else {
+      notesWrap.classList.add("hidden");
     }
   }
 
@@ -769,6 +822,7 @@
     } else {
       $("fullTextCard").classList.add("hidden");
     }
+    renderClassicalCard(data.classical || null);
 
     const strip = $("candidatesStrip");
     strip.innerHTML = "";
@@ -936,6 +990,7 @@
           <div class="callig-era">${sc.era}</div>
         `;
         card.addEventListener("click", () => {
+          stopStrokeOverlay();
           const isAlreadyActive = card.classList.contains("active");
           grid.querySelectorAll(".callig-card").forEach((c) => c.classList.remove("active"));
           if (isAlreadyActive) {
@@ -967,6 +1022,7 @@
   }
 
   function renderCharCard(info, reason = "", containing = [], saveHist = true) {
+    stopStrokeOverlay();
     currentCharInfo = info;
     if (saveHist) {
       recordHistory(info);
@@ -981,6 +1037,10 @@
     $("heroPinyin").textContent = info.pinyin || "（暂无标准普通话读音）";
     $("heroHex").textContent = info.hex;
     $("heroBlock").textContent = info.block;
+    $("speakCantoneseBtn").classList.toggle("hidden", !info.cantonese);
+    const hasStrokes = Boolean(info.has_strokes);
+    $("strokeAnimBtn").classList.toggle("hidden", !hasStrokes);
+    $("strokeTraceBtn").classList.toggle("hidden", !hasStrokes);
     renderCalligraphyPanel(info);
 
     const reasonEl = $("heroReason");
@@ -1145,6 +1205,292 @@
   $("copyFullTextBtn").addEventListener("click", () =>
     copyText(lastFullText, $("copyFullTextBtn"))
   );
+
+  // Stroke-order animation & tracing state
+  let strokeAnimTimer = null;
+  let activeStrokeMode = "none"; // "none" | "anim" | "trace"
+  let cachedStrokeData = {};
+  let traceDrawing = false;
+
+  function stopStrokeOverlay() {
+    if (strokeAnimTimer) {
+      clearTimeout(strokeAnimTimer);
+      strokeAnimTimer = null;
+    }
+    activeStrokeMode = "none";
+    $("strokeSvg").classList.add("hidden");
+    $("strokeSvg").innerHTML = "";
+    $("traceCanvas").classList.add("hidden");
+    $("strokeProgressTag").classList.add("hidden");
+    $("heroGlyph").classList.remove("hidden");
+    $("strokeAnimBtn").classList.remove("active-toggle");
+    $("strokeTraceBtn").classList.remove("active-toggle");
+    $("strokeAnimBtn").textContent = "▶ 笔顺";
+    $("strokeTraceBtn").textContent = "✎ 描红";
+  }
+
+  async function fetchStrokeData(ch) {
+    if (!ch) return null;
+    if (cachedStrokeData[ch] !== undefined) return cachedStrokeData[ch];
+    try {
+      const resp = await fetch(`/api/strokes/${encodeURIComponent(ch)}`);
+      if (!resp.ok) {
+        cachedStrokeData[ch] = null;
+        return null;
+      }
+      const data = await resp.json();
+      cachedStrokeData[ch] = data;
+      return data;
+    } catch {
+      return null;
+    }
+  }
+
+  function buildStrokeSvg(data, mode) {
+    const svg = $("strokeSvg");
+    const ns = "http://www.w3.org/2000/svg";
+    svg.innerHTML = "";
+    const defs = document.createElementNS(ns, "defs");
+    const g = document.createElementNS(ns, "g");
+    g.setAttribute("transform", "scale(1, -1) translate(0, -900)");
+
+    const strokes = data.strokes || [];
+    const medians = data.medians || [];
+    const animEls = [];
+
+    strokes.forEach((d, idx) => {
+      // Guide background outline
+      const guide = document.createElementNS(ns, "path");
+      guide.setAttribute("d", d);
+      guide.setAttribute("fill", mode === "trace" ? "rgba(184, 59, 42, 0.18)" : "#e3dccf");
+      g.appendChild(guide);
+
+      if (mode === "anim") {
+        const cp = document.createElementNS(ns, "clipPath");
+        cp.setAttribute("id", `omni-sc-${idx}`);
+        const cpath = document.createElementNS(ns, "path");
+        cpath.setAttribute("d", d);
+        cp.appendChild(cpath);
+        defs.appendChild(cp);
+
+        const pts = medians[idx] || [];
+        if (pts.length >= 2) {
+          const poly = document.createElementNS(ns, "path");
+          const md = pts.map((p, pi) => `${pi === 0 ? "M" : "L"}${p[0]} ${p[1]}`).join(" ");
+          poly.setAttribute("d", md);
+          poly.setAttribute("fill", "none");
+          poly.setAttribute("stroke", "#b83b2a");
+          poly.setAttribute("stroke-width", "155");
+          poly.setAttribute("stroke-linecap", "round");
+          poly.setAttribute("stroke-linejoin", "round");
+          poly.setAttribute("clip-path", `url(#omni-sc-${idx})`);
+          g.appendChild(poly);
+          animEls.push({ type: "poly", el: poly });
+        } else {
+          const solid = document.createElementNS(ns, "path");
+          solid.setAttribute("d", d);
+          solid.setAttribute("fill", "#b83b2a");
+          solid.style.opacity = "0";
+          g.appendChild(solid);
+          animEls.push({ type: "solid", el: solid });
+        }
+      }
+    });
+
+    svg.appendChild(defs);
+    svg.appendChild(g);
+    return animEls;
+  }
+
+  async function playStrokeAnimation() {
+    if (!currentCharInfo?.char) return;
+    if (activeStrokeMode === "anim") {
+      stopStrokeOverlay();
+      return;
+    }
+    stopStrokeOverlay();
+    const data = await fetchStrokeData(currentCharInfo.char);
+    if (!data || !data.strokes?.length) {
+      showNotice("该字暂未收录标准笔顺矢量数据");
+      return;
+    }
+
+    activeStrokeMode = "anim";
+    $("heroGlyph").classList.add("hidden");
+    $("heroScriptTag").classList.add("hidden");
+    $("strokeSvg").classList.remove("hidden");
+    $("strokeAnimBtn").classList.add("active-toggle");
+    $("strokeAnimBtn").textContent = "■ 停止";
+
+    const tag = $("strokeProgressTag");
+    tag.classList.remove("hidden");
+    const total = data.strokes.length;
+    const animEls = buildStrokeSvg(data, "anim");
+
+    // Initialize hidden dashoffsets after layout
+    animEls.forEach((item) => {
+      if (item.type === "poly") {
+        const len = Math.max(10, item.el.getTotalLength());
+        item.len = len;
+        item.el.style.strokeDasharray = `${len} ${len}`;
+        item.el.style.strokeDashoffset = `${len}`;
+      }
+    });
+
+    let step = 0;
+    const runNext = () => {
+      if (activeStrokeMode !== "anim") return;
+      if (step > 0) {
+        const prev = animEls[step - 1];
+        if (prev.type === "poly") prev.el.setAttribute("stroke", "#1e1c1a");
+        else prev.el.setAttribute("fill", "#1e1c1a");
+      }
+      if (step >= total) {
+        tag.textContent = `${total}/${total} 画${data.via ? ` (${data.via})` : ""}`;
+        $("strokeAnimBtn").textContent = "↻ 重播";
+        return;
+      }
+      const cur = animEls[step];
+      tag.textContent = `${step + 1}/${total} 画`;
+      if (cur.type === "poly") {
+        cur.el.getBoundingClientRect();
+        cur.el.style.transition = "stroke-dashoffset 0.42s ease-out";
+        cur.el.style.strokeDashoffset = "0";
+      } else {
+        cur.el.style.transition = "opacity 0.28s ease-out";
+        cur.el.style.opacity = "1";
+      }
+      step += 1;
+      strokeAnimTimer = setTimeout(runNext, 520);
+    };
+    strokeAnimTimer = setTimeout(runNext, 80);
+  }
+
+  async function toggleStrokeTrace() {
+    if (!currentCharInfo?.char) return;
+    if (activeStrokeMode === "trace") {
+      stopStrokeOverlay();
+      return;
+    }
+    stopStrokeOverlay();
+    const data = await fetchStrokeData(currentCharInfo.char);
+    if (!data || !data.strokes?.length) {
+      showNotice("该字暂未收录描红矢量模板");
+      return;
+    }
+
+    activeStrokeMode = "trace";
+    $("heroGlyph").classList.add("hidden");
+    $("heroScriptTag").classList.add("hidden");
+    $("strokeSvg").classList.remove("hidden");
+    buildStrokeSvg(data, "trace");
+
+    const cvs = $("traceCanvas");
+    const ctx = cvs.getContext("2d");
+    ctx.clearRect(0, 0, cvs.width, cvs.height);
+    cvs.classList.remove("hidden");
+
+    const tag = $("strokeProgressTag");
+    tag.textContent = `描红 · 共 ${data.strokes.length} 画`;
+    tag.classList.remove("hidden");
+    $("strokeTraceBtn").classList.add("active-toggle");
+    $("strokeTraceBtn").textContent = "✕ 退出描红";
+  }
+
+  function bindTraceCanvas() {
+    const cvs = $("traceCanvas");
+    const ctx = cvs.getContext("2d");
+    const getPos = (e) => {
+      const rect = cvs.getBoundingClientRect();
+      return {
+        x: ((e.clientX - rect.left) / rect.width) * cvs.width,
+        y: ((e.clientY - rect.top) / rect.height) * cvs.height,
+      };
+    };
+    cvs.addEventListener("pointerdown", (e) => {
+      if (activeStrokeMode !== "trace") return;
+      e.preventDefault();
+      cvs.setPointerCapture(e.pointerId);
+      traceDrawing = true;
+      const p = getPos(e);
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+      ctx.strokeStyle = "#1e1c1a";
+      ctx.lineWidth = 10;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+    });
+    cvs.addEventListener("pointermove", (e) => {
+      if (!traceDrawing) return;
+      const p = getPos(e);
+      ctx.lineTo(p.x, p.y);
+      ctx.stroke();
+    });
+    const endDraw = () => {
+      traceDrawing = false;
+    };
+    cvs.addEventListener("pointerup", endDraw);
+    cvs.addEventListener("pointercancel", endDraw);
+  }
+  bindTraceCanvas();
+
+  function speakChar(lang) {
+    if (!currentCharInfo?.char) return;
+    if (!("speechSynthesis" in window)) {
+      showNotice("当前浏览器不支持语音朗读");
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(currentCharInfo.char);
+    utter.lang = lang;
+    utter.rate = 0.85;
+    window.speechSynthesis.speak(utter);
+  }
+
+  $("speakMandarinBtn").addEventListener("click", () => speakChar("zh-CN"));
+  $("speakCantoneseBtn").addEventListener("click", () => speakChar("zh-HK"));
+  $("strokeAnimBtn").addEventListener("click", playStrokeAnimation);
+  $("strokeTraceBtn").addEventListener("click", toggleStrokeTrace);
+
+  // Classical analyze button & vertical toggle
+  $("classicalAnalyzeBtn").addEventListener("click", async () => {
+    if (!lastFullText.trim()) return;
+    const btn = $("classicalAnalyzeBtn");
+    const old = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "句读译文中…";
+    showNotice("");
+    try {
+      const resp = await fetch("/api/classical-analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: lastFullText, engine: currentImgEngine }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+      renderClassicalCard(data.classical);
+    } catch (err) {
+      showNotice(`古文句读翻译失败：${err.message}`);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = old;
+    }
+  });
+
+  $("toggleVerticalBtn").addEventListener("click", () => {
+    classicalVerticalMode = !classicalVerticalMode;
+    $("classicalPunct").classList.toggle("vertical-mode", classicalVerticalMode);
+    $("toggleVerticalBtn").textContent = classicalVerticalMode ? "横排阅读" : "竖排宣纸";
+  });
+
+  $("copyClassicalBtn").addEventListener("click", () => {
+    if (!lastClassical) return;
+    const parts = [];
+    if (lastClassical.punctuated_text) parts.push(`【句读原文】\n${lastClassical.punctuated_text}`);
+    if (lastClassical.vernacular_zh) parts.push(`【白话译文】\n${lastClassical.vernacular_zh}`);
+    if (lastClassical.notes?.length) parts.push(`【简注】\n- ${lastClassical.notes.join("\n- ")}`);
+    copyText(parts.join("\n\n"), $("copyClassicalBtn"));
+  });
 
   // PWA Service Worker & Install prompt
   if ("serviceWorker" in navigator) {

@@ -1,4 +1,4 @@
-"""Five-script Chinese calligraphy comparison service (Seal, Clerical, Regular, Running, Cursive).
+"""Seven-script Chinese character evolution service (Oracle, Bronze, Seal, Clerical, Regular, Running, Cursive).
 
 Inspects the actual font cmap tables via fontTools so each script either renders
 using a verified glyph (with intelligent Traditional/Simplified variant fallback
@@ -30,6 +30,24 @@ class ScriptSpec:
 
 
 SCRIPT_SPECS: tuple[ScriptSpec, ...] = (
+    ScriptSpec(
+        key="oracle",
+        label="甲骨",
+        era="商 · 殷墟",
+        font_family="OmniCalligOracle",
+        font_relpath="calligraphy/Oracular-Regular.ttf",
+        font_name="镜原甲骨 Oracular (SIL OFL)",
+        prefer_traditional=True,
+    ),
+    ScriptSpec(
+        key="bronze",
+        label="金文",
+        era="周 · 中山王",
+        font_family="OmniCalligBronze",
+        font_relpath="calligraphy/JFZSKSealScript.ttf",
+        font_name="敬峰中山王篆 JFZSKSealScript (SIL OFL)",
+        prefer_traditional=False,
+    ),
     ScriptSpec(
         key="seal",
         label="篆书",
@@ -82,7 +100,7 @@ SCRIPT_SPECS: tuple[ScriptSpec, ...] = (
 
 
 class CalligraphyService:
-    """Checks real glyph coverage across the 5 calligraphy script fonts."""
+    """Checks real glyph coverage across the 7 Chinese script evolution fonts."""
 
     def __init__(self, fonts_dir: Path) -> None:
         self.fonts_dir = fonts_dir
