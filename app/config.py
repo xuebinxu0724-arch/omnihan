@@ -42,23 +42,30 @@ class Settings:
     gemini_api_key: str
     gemini_model: str
     gemini_api_base: str
+    access_code: str
     db_path: Path
     fonts_dir: Path
     web_dir: Path
+    is_cloud_run: bool
 
 
 def get_settings() -> Settings:
     load_dotenv_files()
+    is_cloud_run = bool(os.environ.get("K_SERVICE") or os.environ.get("PORT"))
+    default_host = "0.0.0.0" if is_cloud_run else "127.0.0.1"
+    port_raw = os.environ.get("PORT") or os.environ.get("OMNIHAN_PORT") or "8790"
     return Settings(
-        host=os.environ.get("OMNIHAN_HOST", "127.0.0.1"),
-        port=int(os.environ.get("OMNIHAN_PORT", "8790")),
+        host=os.environ.get("OMNIHAN_HOST", default_host),
+        port=int(port_raw),
         gemini_api_key=os.environ.get("GEMINI_API_KEY", "").strip(),
         gemini_model=os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip(),
         gemini_api_base=os.environ.get(
             "GEMINI_API_BASE",
             "https://generativelanguage.googleapis.com/v1beta",
         ).rstrip("/"),
+        access_code=os.environ.get("OMNIHAN_ACCESS_CODE", "").strip(),
         db_path=Path(os.environ.get("OMNIHAN_DB_PATH", str(DB_PATH))),
         fonts_dir=Path(os.environ.get("OMNIHAN_FONTS_DIR", str(FONTS_DIR))),
         web_dir=WEB_DIR,
+        is_cloud_run=is_cloud_run,
     )

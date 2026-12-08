@@ -218,6 +218,19 @@
     </section>
   </main>
 
+  <div class="auth-overlay hidden" id="authOverlay">
+    <div class="auth-card">
+      <div class="seal" style="margin:0 auto 12px;">萬</div>
+      <h2>万字识 · 访问解锁</h2>
+      <p>云端实例已开启口令保护，输入一次后 30 天内免重复输入。</p>
+      <form id="authForm">
+        <input type="password" id="authCodeInput" placeholder="请输入访问口令" autocomplete="current-password" required />
+        <button type="submit" class="btn primary" id="authSubmitBtn">解锁进入</button>
+      </form>
+      <div class="auth-error hidden" id="authError"></div>
+    </div>
+  </div>
+
   <script src="/static/app.js"></script>
 </body>
 </html>

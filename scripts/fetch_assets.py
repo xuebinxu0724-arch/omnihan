@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
-"""Download open-source ~100k CJK fonts and Unihan/IDS dictionary sources."""
+"""Download open-source ~100k CJK fonts and Unihan/IDS dictionary sources.
+
+Pass --runtime-only (used in Docker/Cloud Run builds) to keep only the 9 runtime
+font binaries and remove large archive files after extraction.
+"""
 
 from __future__ import annotations
 
+import argparse
 import shutil
 import urllib.request
 import zipfile
@@ -11,24 +16,27 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
 
-ASSETS: list[dict[str, str | bool]] = [
+ASSETS: list[dict[str, object]] = [
     {
         "name": "Noto Sans SC v2.004 (Static OTF)",
         "url": "https://github.com/notofonts/noto-cjk/releases/download/Sans2.004/18_NotoSansSC.zip",
         "dest": "fonts/noto-sans-sc/18_NotoSansSC.zip",
         "unzip": True,
+        "keep_files": ["NotoSansSC-Regular.otf", "NotoSansSC-Bold.otf"],
     },
     {
         "name": "Noto Sans SC Variable TTF",
         "url": "https://github.com/google/fonts/raw/main/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf",
         "dest": "fonts/noto-sans-sc/NotoSansSC[wght].ttf",
         "unzip": False,
+        "runtime": False,
     },
     {
         "name": "Noto Serif SC v2.003 (Static OTF)",
         "url": "https://github.com/notofonts/noto-cjk/releases/download/Serif2.003/14_NotoSerifSC.zip",
         "dest": "fonts/noto-serif-sc/14_NotoSerifSC.zip",
         "unzip": True,
+        "keep_files": ["NotoSerifSC-Regular.otf"],
     },
     {
         "name": "Plangothic P1 V2.9.5795 (CJK Ext A-I Sans)",
@@ -47,6 +55,7 @@ ASSETS: list[dict[str, str | bool]] = [
         "url": "https://kamichikoichi.github.io/jigmo/Jigmo-20250912.zip",
         "dest": "fonts/jigmo/Jigmo-20250912.zip",
         "unzip": True,
+        "keep_files": ["Jigmo.ttf", "Jigmo2.ttf", "Jigmo3.ttf"],
     },
     {
         "name": "LXGW WenKai v1.530 (Open-source Kai)",
@@ -77,23 +86,60 @@ def download(url: str, target: Path) -> None:
     print(f"  [down] {url}")
     req = urllib.request.Request(url, headers={"User-Agent": "OmniHan-AssetFetcher/1.0"})
     tmp = target.with_suffix(target.suffix + ".part")
-    with urllib.request.urlopen(req, timeout=120) as resp, tmp.open("wb") as fh:
+    with urllib.request.urlopen(req, timeout=180) as resp, tmp.open("wb") as fh:
         shutil.copyfileobj(resp, fh)
     tmp.replace(target)
     print(f"  [done] {target.relative_to(ROOT)} ({target.stat().st_size / 1048576:.1f} MB)")
 
 
+def extract_zip(zip_path: Path, keep_files: list[str] | None, runtime_only: bool) -> None:
+    dest_dir = zip_path.parent
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        if runtime_only and keep_files:
+            wanted = set(keep_files)
+            for member in zf.infolist():
+                base = Path(member.filename).name
+                if base in wanted and not member.is_dir():
+                    out_file = dest_dir / base
+                    with zf.open(member) as src, out_file.open("wb") as dst:
+                        shutil.copyfileobj(src, dst)
+                    print(f"  [keep] {out_file.relative_to(ROOT)}")
+        else:
+            zf.extractall(dest_dir)
+            # Flatten SubsetOTF/SC if present (Noto Serif SC zip layout)
+            nested = dest_dir / "SubsetOTF" / "SC"
+            if nested.is_dir():
+                for otf in nested.glob("*.otf"):
+                    otf.replace(dest_dir / otf.name)
+                shutil.rmtree(dest_dir / "SubsetOTF", ignore_errors=True)
+    if runtime_only:
+        zip_path.unlink(missing_ok=True)
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Fetch OmniHan open-source fonts and dictionaries.")
+    parser.add_argument(
+        "--runtime-only",
+        action="store_true",
+        help="Keep only minimal runtime font binaries and remove downloaded font zip archives.",
+    )
+    args = parser.parse_args()
+
     for item in ASSETS:
+        if args.runtime_only and item.get("runtime") is False:
+            continue
         name = str(item["name"])
         url = str(item["url"])
         dest = DATA_DIR / str(item["dest"])
         print(f"==> {name}")
         download(url, dest)
         if item.get("unzip"):
-            print(f"  [unzip] {dest.name} -> {dest.parent.relative_to(ROOT)}")
-            with zipfile.ZipFile(dest, "r") as zf:
-                zf.extractall(dest.parent)
+            keep_files = item.get("keep_files")
+            extract_zip(
+                dest,
+                keep_files=list(keep_files) if isinstance(keep_files, list) else None,
+                runtime_only=args.runtime_only,
+            )
     print("All assets ready.")
 
 

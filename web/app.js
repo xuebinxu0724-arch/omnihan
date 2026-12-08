@@ -41,19 +41,28 @@
 
       // Update status pills
       const dictEl = $("dictStatus");
-      if (healthRes.dictionary?.available) {
+      dictEl.classList.remove("ok", "warn");
+      if (healthRes.auth_required && !healthRes.authenticated) {
+        dictEl.textContent = "已开启口令保护";
+        dictEl.classList.add("warn");
+        $("authOverlay").classList.remove("hidden");
+        $("authCodeInput").focus();
+      } else if (healthRes.dictionary?.available) {
         dictEl.textContent = `离线字库 ${healthRes.dictionary.total.toLocaleString()} 字`;
         dictEl.classList.add("ok");
+        loadAndRenderChar("萬");
       } else {
         dictEl.textContent = "离线字典未构建";
         dictEl.classList.add("warn");
       }
 
       const fontEl = $("fontStatus");
+      fontEl.classList.remove("ok", "warn");
       fontEl.textContent = `全字库 ${healthRes.fonts_available}/${healthRes.fonts_total} 就绪`;
       fontEl.classList.add(healthRes.fonts_available > 0 ? "ok" : "warn");
 
       const apiEl = $("apiStatus");
+      apiEl.classList.remove("ok", "warn");
       if (healthRes.gemini_configured) {
         apiEl.textContent = `Gemini · ${healthRes.gemini_model}`;
         apiEl.classList.add("ok");
@@ -65,6 +74,35 @@
       showNotice(`无法连接后端服务：${err.message}`);
     }
   }
+
+  $("authForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errEl = $("authError");
+    const btn = $("authSubmitBtn");
+    errEl.classList.add("hidden");
+    btn.disabled = true;
+    btn.textContent = "验证中…";
+    try {
+      const resp = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: $("authCodeInput").value }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        throw new Error(data.detail || "口令验证失败");
+      }
+      $("authOverlay").classList.add("hidden");
+      $("authCodeInput").value = "";
+      await initFontsAndHealth();
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.classList.remove("hidden");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "解锁进入";
+    }
+  });
 
   function showNotice(msg) {
     const box = $("noticeBox");
@@ -632,5 +670,4 @@
 
   // Boot
   initFontsAndHealth();
-  loadAndRenderChar("萬");
 })();
