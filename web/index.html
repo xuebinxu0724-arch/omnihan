@@ -17,6 +17,7 @@
     </div>
     <div class="status-pills" id="statusPills">
       <span class="pill" id="dictStatus">字典加载中…</span>
+      <span class="pill" id="glyphStatus">向量库检测中…</span>
       <span class="pill" id="fontStatus">字库检测中…</span>
       <span class="pill" id="apiStatus">Gemini 检测中…</span>
     </div>
@@ -32,7 +33,7 @@
         <button class="tab" data-tab="notebook">历史 / 收藏 <span class="tab-count" id="favCountBadge">0</span></button>
       </nav>
 
-      <!-- Tab 1: Image / Screenshot / Mobile Camera + Crop -->
+      <!-- Tab 1: Image / Screenshot / Mobile Camera + Crop + Auto Box Detect -->
       <div class="tab-pane active" id="pane-image">
         <div class="dropzone" id="dropzone">
           <input type="file" id="fileInput" accept="image/*" hidden />
@@ -40,7 +41,7 @@
           <div class="dropzone-empty" id="dropzoneEmpty">
             <div class="drop-icon">⌘V</div>
             <p class="drop-title">按 <strong>Cmd + V</strong> 粘贴截图，或拖拽 / 拍照上传</p>
-            <p class="drop-hint">上传后可在图上拖拽框选单个生僻字或碑帖局部，支持放大精确识别</p>
+            <p class="drop-hint">支持整页自动检测文字框点击精识，或手动拖拽框选单个生僻字 / 碑帖局部</p>
             <div class="upload-actions">
               <button type="button" class="btn secondary" id="pickFileBtn">选择图片</button>
               <button type="button" class="btn primary" id="cameraBtn">手机直接拍照</button>
@@ -49,8 +50,9 @@
           <div class="crop-stage hidden" id="cropStage">
             <canvas id="imageCanvas"></canvas>
             <div class="stage-bar">
-              <span id="cropHint">在图上拖动鼠标可框选局部（未框选则识别整图）</span>
+              <span id="cropHint">拖动鼠标可框选局部，或点右侧「自动检测文字框」</span>
               <div class="stage-actions">
+                <button type="button" class="btn secondary small" id="detectBoxesBtn">自动检测文字框</button>
                 <button type="button" class="btn ghost small" id="clearCropBtn">清除选框</button>
                 <button type="button" class="btn ghost small" id="resetImgBtn">换一张图</button>
               </div>
@@ -64,6 +66,13 @@
             <button type="button" class="chip" data-mode="rare">生僻 / 异体</button>
             <button type="button" class="chip" data-mode="ancient">古籍 / 碑帖</button>
             <button type="button" class="chip" data-mode="calligraphy">书法 / 行草</button>
+          </div>
+
+          <div class="engine-row" id="imgEngineRow">
+            <span class="engine-label">引擎</span>
+            <button type="button" class="chip small active" data-engine="hybrid">极速双引擎</button>
+            <button type="button" class="chip small" data-engine="pro">Pro 疑难精识</button>
+            <button type="button" class="chip small" data-engine="offline">纯离线本地 (0 API)</button>
           </div>
 
           <div class="option-row">
@@ -106,6 +115,12 @@
             <button type="button" class="chip active" data-mode="rare">生僻手写</button>
             <button type="button" class="chip" data-mode="general">日常手写</button>
             <button type="button" class="chip" data-mode="calligraphy">连笔行草</button>
+          </div>
+          <div class="engine-row" id="drawEngineRow">
+            <span class="engine-label">引擎</span>
+            <button type="button" class="chip small active" data-engine="hybrid">极速双引擎</button>
+            <button type="button" class="chip small" data-engine="pro">Pro 疑难精识</button>
+            <button type="button" class="chip small" data-engine="offline">纯离线 10 万字形</button>
           </div>
           <div class="hint-row">
             <input type="text" id="drawHint" placeholder="可选线索（如：大概读音或所属领域）" />
@@ -177,6 +192,12 @@
       <div class="candidates-wrap hidden" id="candidatesWrap">
         <div class="section-label">识别候选（点击切换字卡）</div>
         <div class="candidates-strip" id="candidatesStrip"></div>
+      </div>
+
+      <!-- 100k Glyph Visual Vector Search Strip -->
+      <div class="glyph-matches-wrap hidden" id="glyphMatchesWrap">
+        <div class="section-label">10 万字形视觉相似 Top-10（本地离线召回 · 专防生僻字误判）</div>
+        <div class="mini-char-row" id="glyphMatchesRow"></div>
       </div>
 
       <!-- IDS Cross-Check Strip -->

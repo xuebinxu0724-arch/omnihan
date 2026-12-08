@@ -1,7 +1,7 @@
 [project]
 name = "omnihan"
-version = "0.1.0"
-description = "万字识 (OmniHan) — 全能汉字识别与查字系统：10 万字开源全字库 + 本地 Unihan/IDS 离线字典 + Gemini 多模态识别"
+version = "0.2.0"
+description = "万字识 (OmniHan) — 全能汉字识别与查字系统：10 万字开源全字库 + 10 万字形向量检索 + RapidOCR 切框 + Unihan/IDS/说文离线字典 + Gemini 多模态识别"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -10,6 +10,9 @@ dependencies = [
     "httpx[socks]>=0.27.0",
     "pillow>=10.4.0",
     "python-multipart>=0.0.12",
+    "numpy>=1.26.0",
+    "fonttools>=4.50.0",
+    "rapidocr-onnxruntime>=1.3.24",
 ]
 
 [project.scripts]

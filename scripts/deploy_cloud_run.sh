@@ -17,14 +17,14 @@ if gcloud run services describe "${SERVICE_NAME}" --region "${REGION}" >/dev/nul
 fi
 
 ENV_ARGS=()
-if [[ -n "${GEMINI_API_KEY:-}" ]]; then
+if [[ "${SERVICE_EXISTS}" == "true" && "${FORCE_UPDATE_ENV:-0}" != "1" ]]; then
+  echo "==> 检测到线上服务 ${SERVICE_NAME} 已存在，将保留现有云端 GEMINI_API_KEY / 模型 / 口令配置进行无缝升级..."
+elif [[ -n "${GEMINI_API_KEY:-}" ]]; then
   ENV_VARS="GEMINI_API_KEY=${GEMINI_API_KEY},GEMINI_MODEL=${MODEL}"
   if [[ -n "${OMNIHAN_ACCESS_CODE:-}" ]]; then
     ENV_VARS="${ENV_VARS},OMNIHAN_ACCESS_CODE=${OMNIHAN_ACCESS_CODE}"
   fi
   ENV_ARGS=(--update-env-vars "${ENV_VARS}")
-elif [[ "${SERVICE_EXISTS}" == "true" ]]; then
-  echo "==> 检测到线上服务 ${SERVICE_NAME} 已存在，将保留现有 GEMINI_API_KEY / 口令配置进行无缝升级..."
 else
   echo "ERROR: 首次部署请先设置环境变量 GEMINI_API_KEY"
   echo "示例: export GEMINI_API_KEY=你的密钥"
@@ -61,15 +61,15 @@ if [[ "${SERVICE_EXISTS}" == "false" ]]; then
   sleep 15
 fi
 
-echo "==> 正在构建并部署 ${SERVICE_NAME} 到 Google Cloud Run (${REGION})..."
+echo "==> 正在构建并部署 ${SERVICE_NAME} 到 Google Cloud Run (${REGION}, 2Gi RAM / 2 vCPU)..."
 gcloud run deploy "${SERVICE_NAME}" \
   --source . \
   --region "${REGION}" \
   --platform managed \
   --allow-unauthenticated \
-  --memory 1Gi \
-  --cpu 1 \
+  --memory 2Gi \
+  --cpu 2 \
   --min-instances 0 \
   --max-instances 3 \
-  --timeout 120 \
+  --timeout 180 \
   "${ENV_ARGS[@]}"

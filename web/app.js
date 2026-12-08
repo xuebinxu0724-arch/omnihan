@@ -8,13 +8,17 @@
   // State
   let currentMode = "general";
   let currentDrawMode = "rare";
+  let currentImgEngine = "hybrid";
+  let currentDrawEngine = "hybrid";
   let currentFontStyle = "sans";
   let currentCharInfo = null;
   let lastFullText = "";
   let loadedImage = null;
   let cropRect = null;
+  let detectedBoxes = []; // [{x,y,w,h,text,confidence}] normalized 0..1
   let isDraggingCrop = false;
   let cropStart = null;
+  let didDragMove = false;
 
   // Handwriting state
   let drawStrokes = [];
@@ -173,13 +177,24 @@
       } else if (healthRes.dictionary?.available) {
         const zhCnt = healthRes.dictionary.zh_total;
         dictEl.textContent = zhCnt
-          ? `字库 ${healthRes.dictionary.total.toLocaleString()} 字 · 中文释义 ${zhCnt.toLocaleString()}`
+          ? `字库 ${healthRes.dictionary.total.toLocaleString()} 字 · 中文 ${zhCnt.toLocaleString()}`
           : `离线字库 ${healthRes.dictionary.total.toLocaleString()} 字`;
         dictEl.classList.add("ok");
         loadAndRenderChar("萬", "", false);
       } else {
         dictEl.textContent = "离线字典未构建";
         dictEl.classList.add("warn");
+      }
+
+      const glyphEl = $("glyphStatus");
+      glyphEl.classList.remove("ok", "warn");
+      if (healthRes.glyph_index?.available) {
+        const u = healthRes.glyph_index.unique_chars;
+        glyphEl.textContent = u ? `字形向量 ${u.toLocaleString()} 字` : "字形向量已就绪";
+        glyphEl.classList.add("ok");
+      } else {
+        glyphEl.textContent = "字形向量未构建";
+        glyphEl.classList.add("warn");
       }
 
       const fontEl = $("fontStatus");
@@ -193,7 +208,7 @@
         apiEl.textContent = `Gemini · ${healthRes.gemini_model}`;
         apiEl.classList.add("ok");
       } else {
-        apiEl.textContent = "未配置 GEMINI_API_KEY（离线查字可用）";
+        apiEl.textContent = "未配 Gemini Key（纯离线可用）";
         apiEl.classList.add("warn");
       }
     } catch (err) {
@@ -254,7 +269,7 @@
     });
   });
 
-  // Mode chips
+  // Mode & Engine chips
   $("modeRow").addEventListener("click", (e) => {
     const chip = e.target.closest(".chip");
     if (!chip) return;
@@ -263,12 +278,28 @@
     currentMode = chip.dataset.mode;
   });
 
+  $("imgEngineRow").addEventListener("click", (e) => {
+    const chip = e.target.closest(".chip");
+    if (!chip) return;
+    $("imgEngineRow").querySelectorAll(".chip").forEach((c) => c.classList.remove("active"));
+    chip.classList.add("active");
+    currentImgEngine = chip.dataset.engine;
+  });
+
   $("drawModeRow").addEventListener("click", (e) => {
     const chip = e.target.closest(".chip");
     if (!chip) return;
     $("drawModeRow").querySelectorAll(".chip").forEach((c) => c.classList.remove("active"));
     chip.classList.add("active");
     currentDrawMode = chip.dataset.mode;
+  });
+
+  $("drawEngineRow").addEventListener("click", (e) => {
+    const chip = e.target.closest(".chip");
+    if (!chip) return;
+    $("drawEngineRow").querySelectorAll(".chip").forEach((c) => c.classList.remove("active"));
+    chip.classList.add("active");
+    currentDrawEngine = chip.dataset.engine;
   });
 
   // Font style switcher (Sans / Serif / Kai)
@@ -283,7 +314,7 @@
     hero.classList.add(`font-${currentFontStyle}`);
   });
 
-  // 3. Image upload, mobile camera, paste (Cmd+V), drag-drop, and cropping
+  // 3. Image upload, mobile camera, paste (Cmd+V), cropper & auto box detection
   const imgCanvas = $("imageCanvas");
   const imgCtx = imgCanvas.getContext("2d");
 
@@ -294,6 +325,7 @@
       URL.revokeObjectURL(url);
       loadedImage = img;
       cropRect = null;
+      detectedBoxes = [];
       const maxW = 540;
       const maxH = 380;
       const scale = Math.min(maxW / img.width, maxH / img.height, 1);
@@ -311,12 +343,30 @@
     if (!loadedImage) return;
     imgCtx.clearRect(0, 0, imgCanvas.width, imgCanvas.height);
     imgCtx.drawImage(loadedImage, 0, 0, imgCanvas.width, imgCanvas.height);
+
+    // Draw RapidOCR detected boxes if present
+    if (detectedBoxes.length) {
+      for (const box of detectedBoxes) {
+        const bx = box.x * imgCanvas.width;
+        const by = box.y * imgCanvas.height;
+        const bw = box.w * imgCanvas.width;
+        const bh = box.h * imgCanvas.height;
+        const lowConf = (box.confidence || 0) < 0.85;
+        imgCtx.save();
+        imgCtx.strokeStyle = lowConf ? "#b83b2a" : "#256f46";
+        imgCtx.lineWidth = lowConf ? 2 : 1.5;
+        imgCtx.setLineDash([4, 3]);
+        imgCtx.strokeRect(bx, by, bw, bh);
+        imgCtx.restore();
+      }
+    }
+
     if (cropRect && Math.abs(cropRect.w) > 6 && Math.abs(cropRect.h) > 6) {
       const rx = cropRect.w >= 0 ? cropRect.x : cropRect.x + cropRect.w;
       const ry = cropRect.h >= 0 ? cropRect.y : cropRect.y + cropRect.h;
       const rw = Math.abs(cropRect.w);
       const rh = Math.abs(cropRect.h);
-      imgCtx.fillStyle = "rgba(0, 0, 0, 0.32)";
+      imgCtx.fillStyle = "rgba(0, 0, 0, 0.28)";
       imgCtx.fillRect(0, 0, imgCanvas.width, imgCanvas.height);
       imgCtx.drawImage(
         loadedImage,
@@ -330,11 +380,13 @@
         rh
       );
       imgCtx.strokeStyle = "#b83b2a";
-      imgCtx.lineWidth = 2;
+      imgCtx.lineWidth = 2.2;
       imgCtx.strokeRect(rx, ry, rw, rh);
-      $("cropHint").textContent = `已框选局部 (${Math.round(rw)}×${Math.round(rh)})，将精准识别选区`;
+      $("cropHint").textContent = `已选中局部 (${Math.round(rw)}×${Math.round(rh)})，点「开始识别」精准识别此区域`;
+    } else if (detectedBoxes.length) {
+      $("cropHint").textContent = `已检测到 ${detectedBoxes.length} 个文字框：点击任意框即可选中精识，或手动拖拽框选`;
     } else {
-      $("cropHint").textContent = "在图上拖动鼠标可框选局部（未框选则识别整图）";
+      $("cropHint").textContent = "拖动鼠标可框选局部，或点右侧「自动检测文字框」";
     }
   }
 
@@ -349,28 +401,90 @@
   imgCanvas.addEventListener("pointerdown", (e) => {
     if (!loadedImage) return;
     isDraggingCrop = true;
+    didDragMove = false;
     cropStart = canvasPoint(imgCanvas, e);
-    cropRect = { x: cropStart.x, y: cropStart.y, w: 0, h: 0 };
     imgCanvas.setPointerCapture(e.pointerId);
   });
 
   imgCanvas.addEventListener("pointermove", (e) => {
     if (!isDraggingCrop || !cropStart) return;
     const pt = canvasPoint(imgCanvas, e);
-    cropRect = {
-      x: cropStart.x,
-      y: cropStart.y,
-      w: pt.x - cropStart.x,
-      h: pt.y - cropStart.y,
-    };
-    drawImageStage();
+    if (Math.hypot(pt.x - cropStart.x, pt.y - cropStart.y) > 6) {
+      didDragMove = true;
+      cropRect = {
+        x: cropStart.x,
+        y: cropStart.y,
+        w: pt.x - cropStart.x,
+        h: pt.y - cropStart.y,
+      };
+      drawImageStage();
+    }
   });
 
-  imgCanvas.addEventListener("pointerup", () => {
+  imgCanvas.addEventListener("pointerup", (e) => {
+    if (!isDraggingCrop) return;
     isDraggingCrop = false;
+    if (!didDragMove && detectedBoxes.length) {
+      // Check if user clicked inside one of the auto-detected text boxes
+      const pt = canvasPoint(imgCanvas, e);
+      const nx = pt.x / imgCanvas.width;
+      const ny = pt.y / imgCanvas.height;
+      const hit = detectedBoxes.find(
+        (b) => nx >= b.x && nx <= b.x + b.w && ny >= b.y && ny <= b.y + b.h
+      );
+      if (hit) {
+        const pad = 4;
+        cropRect = {
+          x: Math.max(0, hit.x * imgCanvas.width - pad),
+          y: Math.max(0, hit.y * imgCanvas.height - pad),
+          w: Math.min(imgCanvas.width, hit.w * imgCanvas.width + pad * 2),
+          h: Math.min(imgCanvas.height, hit.h * imgCanvas.height + pad * 2),
+        };
+        drawImageStage();
+        if (hit.text) {
+          renderInteractiveFullText(hit.text);
+          $("fullTextSummary").textContent = `已选中文字框（离线初识置信度 ${Math.round(hit.confidence * 100)}%），点击「开始识别」可进行双引擎精识`;
+          $("fullTextCard").classList.remove("hidden");
+        }
+        return;
+      }
+    }
     if (cropRect && (Math.abs(cropRect.w) <= 6 || Math.abs(cropRect.h) <= 6)) {
       cropRect = null;
       drawImageStage();
+    }
+  });
+
+  $("detectBoxesBtn").addEventListener("click", async () => {
+    if (!loadedImage) return;
+    const btn = $("detectBoxesBtn");
+    const oldText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "检测中…";
+    showNotice("");
+    try {
+      const fullBlob = await getFullImageBlob();
+      const form = new FormData();
+      form.append("image", fullBlob, "page.png");
+      form.append("invert", String($("optInvert").checked));
+      const resp = await fetch("/api/detect", { method: "POST", body: form });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+      detectedBoxes = data.boxes || [];
+      cropRect = null;
+      drawImageStage();
+      if (data.full_text) {
+        renderInteractiveFullText(data.full_text);
+        $("fullTextSummary").textContent = `RapidOCR 离线检测到 ${detectedBoxes.length} 处文字框（点击图上任意框可局部精识，点击下方任意字可直接查字卡）`;
+        $("fullTextCard").classList.remove("hidden");
+      } else {
+        showNotice("未检测到明显印刷文字行，可手动拖拽框选单字后直接点「开始识别」。");
+      }
+    } catch (err) {
+      showNotice(err.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = oldText;
     }
   });
 
@@ -382,6 +496,7 @@
   $("resetImgBtn").addEventListener("click", () => {
     loadedImage = null;
     cropRect = null;
+    detectedBoxes = [];
     $("fileInput").value = "";
     $("cameraInput").value = "";
     $("cropStage").classList.add("hidden");
@@ -428,6 +543,15 @@
       }
     }
   });
+
+  async function getFullImageBlob() {
+    if (!loadedImage) return null;
+    const out = document.createElement("canvas");
+    out.width = loadedImage.width;
+    out.height = loadedImage.height;
+    out.getContext("2d").drawImage(loadedImage, 0, 0);
+    return new Promise((resolve) => out.toBlob(resolve, "image/png"));
+  }
 
   async function getSelectedImageBlob() {
     if (!loadedImage) return null;
@@ -525,8 +649,8 @@
     return new Promise((resolve) => out.toBlob(resolve, "image/png"));
   }
 
-  // 5. Recognize API call
-  async function runRecognition(blob, { mode, hint, invert, enhance, buttonEl }) {
+  // 5. Recognize API call (Dual-engine / Pro / Offline)
+  async function runRecognition(blob, { mode, engine, hint, invert, enhance, buttonEl }) {
     if (!blob) {
       showNotice("请先上传/粘贴图片，或在手写板上写下汉字。");
       return;
@@ -534,12 +658,13 @@
     showNotice("");
     const origText = buttonEl.textContent;
     buttonEl.disabled = true;
-    buttonEl.textContent = "识别中…";
+    buttonEl.textContent = engine === "offline" ? "离线检索中…" : "双引擎识别中…";
 
     try {
       const form = new FormData();
       form.append("image", blob, "input.png");
       form.append("mode", mode);
+      form.append("engine", engine || "hybrid");
       form.append("hint", hint || "");
       form.append("invert", String(Boolean(invert)));
       form.append("enhance_contrast", String(Boolean(enhance)));
@@ -562,6 +687,7 @@
     const blob = await getSelectedImageBlob();
     await runRecognition(blob, {
       mode: currentMode,
+      engine: currentImgEngine,
       hint: $("userHint").value,
       invert: $("optInvert").checked,
       enhance: $("optContrast").checked,
@@ -573,6 +699,7 @@
     const blob = await getHandwritingBlob();
     await runRecognition(blob, {
       mode: currentDrawMode,
+      engine: currentDrawEngine,
       hint: $("drawHint").value,
       invert: false,
       enhance: false,
@@ -610,7 +737,8 @@
   function renderRecognitionResult(data) {
     if (data.full_text || data.summary) {
       renderInteractiveFullText(data.full_text || "");
-      $("fullTextSummary").textContent = data.summary ? `识别要点：${data.summary}` : "";
+      const modelTag = data.model ? ` [${data.model}]` : "";
+      $("fullTextSummary").textContent = data.summary ? `识别要点：${data.summary}${modelTag}` : modelTag;
       $("fullTextCard").classList.remove("hidden");
     } else {
       $("fullTextCard").classList.add("hidden");
@@ -649,6 +777,33 @@
       $("candidatesWrap").classList.add("hidden");
     }
 
+    // 100k visual glyph similarity strip
+    const glyphMatches = data.glyph_matches || [];
+    if (glyphMatches.length) {
+      const row = $("glyphMatchesRow");
+      row.innerHTML = "";
+      glyphMatches.forEach((gm) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "mini-char";
+        btn.innerHTML = `${gm.char}<span class="tag">${Math.round((gm.similarity || 0) * 100)}%</span>`;
+        btn.title = `${gm.char} (${gm.hex}) 字形相似度 ${Math.round((gm.similarity || 0) * 100)}%`;
+        btn.addEventListener("click", () => {
+          const reason = `10 万字形视觉检索召回（相似度 ${Math.round((gm.similarity || 0) * 100)}%）`;
+          if (gm.dict) {
+            renderCharCard(gm.dict, reason, [], true);
+          } else {
+            loadAndRenderChar(gm.char, reason);
+          }
+        });
+        row.appendChild(btn);
+      });
+      $("glyphMatchesWrap").classList.remove("hidden");
+    } else {
+      $("glyphMatchesWrap").classList.add("hidden");
+    }
+
+    // IDS cross-check strip
     const idsMatches = data.ids_matches || [];
     if (data.ids_hint && idsMatches.length) {
       $("idsHintCode").textContent = data.ids_hint;
@@ -758,7 +913,6 @@
         .filter(Boolean)
         .join(" · ") || "—";
 
-    // Human-readable Chinese IDS structure list
     const idsListEl = $("metaIdsList");
     idsListEl.innerHTML = "";
     const readable = info.ids_readable || [];
@@ -778,7 +932,6 @@
       idsListEl.innerHTML = '<span style="color:var(--ink-muted);font-size:13px;">独体字或暂无拆字数据</span>';
     }
 
-    // Clickable real components (no IDC symbols)
     const compWrap = $("metaCompChips");
     compWrap.innerHTML = "";
     (info.ids_components || []).forEach((comp) => {
@@ -791,7 +944,6 @@
       compWrap.appendChild(btn);
     });
 
-    // Variants
     const varWrap = $("metaVariants");
     varWrap.innerHTML = "";
     const addVariants = (list, label) => {
@@ -811,7 +963,6 @@
       varWrap.innerHTML = '<span style="color:var(--ink-muted);font-size:13px;">无记录简繁或异体字</span>';
     }
 
-    // Chinese detailed explanation (Xinhua / Shuowen) with expand toggle
     const zhWrap = $("zhExplWrap");
     const zhBody = $("metaZhExpl");
     const zhBtn = $("zhExpandBtn");
@@ -828,7 +979,6 @@
 
     $("metaDef").textContent = info.definition || "（Unihan 暂无英文释义，生僻/古籍字可结合康熙字典或异体字参考）";
 
-    // Containing characters
     const contWrap = $("containingWrap");
     const contRow = $("containingRow");
     contRow.innerHTML = "";

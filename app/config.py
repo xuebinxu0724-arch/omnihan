@@ -10,6 +10,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT_DIR / "data"
 FONTS_DIR = DATA_DIR / "fonts"
 DB_PATH = DATA_DIR / "omnihan.db"
+GLYPH_INDEX_PATH = DATA_DIR / "glyph_index.npz"
 WEB_DIR = ROOT_DIR / "web"
 
 
@@ -41,9 +42,11 @@ class Settings:
     port: int
     gemini_api_key: str
     gemini_model: str
+    gemini_pro_model: str
     gemini_api_base: str
     access_code: str
     db_path: Path
+    glyph_index_path: Path
     fonts_dir: Path
     web_dir: Path
     is_cloud_run: bool
@@ -59,12 +62,14 @@ def get_settings() -> Settings:
         port=int(port_raw),
         gemini_api_key=os.environ.get("GEMINI_API_KEY", "").strip(),
         gemini_model=os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip(),
+        gemini_pro_model=os.environ.get("GEMINI_PRO_MODEL", "gemini-2.5-pro").strip(),
         gemini_api_base=os.environ.get(
             "GEMINI_API_BASE",
             "https://generativelanguage.googleapis.com/v1beta",
         ).rstrip("/"),
         access_code=os.environ.get("OMNIHAN_ACCESS_CODE", "").strip(),
         db_path=Path(os.environ.get("OMNIHAN_DB_PATH", str(DB_PATH))),
+        glyph_index_path=Path(os.environ.get("OMNIHAN_GLYPH_INDEX_PATH", str(GLYPH_INDEX_PATH))),
         fonts_dir=Path(os.environ.get("OMNIHAN_FONTS_DIR", str(FONTS_DIR))),
         web_dir=WEB_DIR,
         is_cloud_run=is_cloud_run,

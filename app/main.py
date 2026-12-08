@@ -1,7 +1,8 @@
-"""FastAPI application for OmniHan (万字识)."""
+"""FastAPI application for OmniHan (万字识) — Phase 2 Dual-Engine + 100k Glyph Search + Page Detection."""
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 from typing import Any
@@ -15,6 +16,8 @@ from pydantic import BaseModel
 
 from app.config import get_settings
 from app.dictionary import DictionaryService
+from app.engines.glyph_search import GlyphSearchEngine
+from app.engines.local_ocr import LocalOCREngine
 from app.engines.vlm_gemini import recognize_with_gemini
 
 AUTH_COOKIE_NAME = "omnihan_auth"
@@ -124,10 +127,12 @@ def _is_authenticated(request: Request, access_code: str) -> bool:
 def create_app() -> FastAPI:
     settings = get_settings()
     dict_svc = DictionaryService(settings.db_path)
+    glyph_engine = GlyphSearchEngine(settings.glyph_index_path)
+    ocr_engine = LocalOCREngine()
 
     app = FastAPI(
         title="万字识 OmniHan",
-        description="全能汉字识别与查字系统（10 万字开源全字库 + Unihan/IDS 离线字典 + Gemini 多模态识别）",
+        description="全能汉字识别与查字系统（10 万字开源全字库 + 10 万字形向量检索 + RapidOCR 切框 + Unihan/IDS/说文离线字典 + Gemini 多模态识别）",
         version="0.2.0",
     )
     app.add_middleware(
@@ -156,6 +161,17 @@ def create_app() -> FastAPI:
             )
         return result
 
+    def enrich_glyph_matches(matches: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        chars = [m["char"] for m in matches]
+        dmap = dict_svc.lookup_many(chars)
+        for m in matches:
+            info = dmap.get(m["char"])
+            if info:
+                m["pinyin"] = info.get("pinyin", "")
+                m["block"] = info.get("block", "")
+                m["dict"] = info
+        return matches
+
     @app.get("/api/health")
     async def health(request: Request) -> dict[str, Any]:
         cur = get_settings()
@@ -163,11 +179,15 @@ def create_app() -> FastAPI:
         fonts = available_fonts()
         return {
             "status": "ok",
+            "version": "0.2.0",
             "auth_required": bool(cur.access_code),
             "authenticated": authed,
             "cloud_run": cur.is_cloud_run,
             "gemini_configured": bool(cur.gemini_api_key),
             "gemini_model": cur.gemini_model,
+            "gemini_pro_model": cur.gemini_pro_model,
+            "local_ocr_available": ocr_engine.available,
+            "glyph_index": glyph_engine.stats() if authed else {"available": glyph_engine.available, "unique_chars": 0},
             "dictionary": dict_svc.stats() if authed else {"available": dict_svc.available, "total": 0},
             "fonts_available": sum(1 for f in fonts if f["available"]),
             "fonts_total": len(fonts),
@@ -214,17 +234,49 @@ def create_app() -> FastAPI:
 
     @app.get("/api/search", dependencies=[Depends(require_auth)])
     async def search_chars(
-        q: str = Query("", description="汉字、Unicode码位、拼音、IDS部件或英文释义"),
+        q: str = Query("", description="汉字、Unicode码位、拼音、IDS部件或中英文释义"),
         mode: str = Query("auto", pattern="^(auto|ids|pinyin|unicode|definition)$"),
         strokes: int | None = Query(None, ge=1, le=84),
         limit: int = Query(40, ge=1, le=100),
     ) -> dict[str, Any]:
         return dict_svc.search(q, mode=mode, strokes=strokes, limit=limit)
 
+    @app.post("/api/detect", dependencies=[Depends(require_auth)])
+    async def detect_boxes(
+        image: UploadFile = File(...),
+        invert: bool = Form(False),
+    ) -> JSONResponse:
+        img_bytes = await image.read()
+        if not img_bytes:
+            raise HTTPException(status_code=400, detail="上传的图片为空")
+        try:
+            res = await asyncio.to_thread(ocr_engine.detect_and_read, img_bytes, invert)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"文字框检测失败：{exc}") from exc
+        return JSONResponse(res)
+
+    @app.post("/api/glyph-search", dependencies=[Depends(require_auth)])
+    async def glyph_search(
+        image: UploadFile = File(...),
+        top_k: int = Form(12),
+        invert: bool = Form(False),
+    ) -> JSONResponse:
+        img_bytes = await image.read()
+        if not img_bytes:
+            raise HTTPException(status_code=400, detail="上传的图片为空")
+        matches = await asyncio.to_thread(
+            glyph_engine.search_bytes,
+            img_bytes,
+            top_k=max(1, min(top_k, 30)),
+            invert=invert,
+        )
+        return JSONResponse({"matches": enrich_glyph_matches(matches)})
+
     @app.post("/api/recognize", dependencies=[Depends(require_auth)])
     async def recognize(
         image: UploadFile = File(...),
         mode: str = Form("general"),
+        engine: str = Form("hybrid"),
         hint: str = Form(""),
         invert: bool = Form(False),
         enhance_contrast: bool = Form(False),
@@ -234,21 +286,98 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=400, detail="上传的图片为空")
 
         cur_settings = get_settings()
-        try:
-            vlm_result = await recognize_with_gemini(
-                img_bytes,
-                api_key=cur_settings.gemini_api_key,
-                model=cur_settings.gemini_model,
-                api_base=cur_settings.gemini_api_base,
-                mode=mode,
-                user_hint=hint,
-                invert=invert,
-                enhance_contrast=enhance_contrast,
+
+        # Run 100k visual glyph search in parallel (fast CPU ~10ms, zero API cost)
+        glyph_task = asyncio.to_thread(
+            glyph_engine.search_bytes,
+            img_bytes,
+            top_k=10,
+            invert=invert,
+        )
+
+        # Pure offline mode: RapidOCR + 100k glyph vector search (zero external API call)
+        if engine == "offline":
+            ocr_task = asyncio.to_thread(ocr_engine.detect_and_read, img_bytes, invert)
+            glyph_matches, ocr_res = await asyncio.gather(glyph_task, ocr_task)
+            glyph_matches = enrich_glyph_matches(glyph_matches)
+
+            full_text = ocr_res.get("full_text", "").strip()
+            candidates: list[dict[str, Any]] = []
+            seen: set[str] = set()
+
+            # Prefer RapidOCR text if multi-character or high-confidence single char
+            for box in ocr_res.get("boxes", []):
+                for ch in box.get("text", ""):
+                    if ord(ch) >= 0x2E80 and ch not in seen:
+                        seen.add(ch)
+                        candidates.append(
+                            {
+                                "char": ch,
+                                "confidence": box.get("confidence", 0.8),
+                                "reason": "离线 RapidOCR 识别",
+                                "dict": dict_svc.lookup_char(ch),
+                            }
+                        )
+                        if len(candidates) >= 5:
+                            break
+                if len(candidates) >= 5:
+                    break
+
+            # Fill remaining slots from 100k visual glyph search (handles rare/handwritten single chars!)
+            for gm in glyph_matches:
+                ch = gm["char"]
+                if ch not in seen:
+                    seen.add(ch)
+                    candidates.append(
+                        {
+                            "char": ch,
+                            "confidence": gm["similarity"],
+                            "reason": f"10 万字形向量检索（相似度 {round(gm['similarity'] * 100)}%）",
+                            "dict": gm.get("dict") or dict_svc.lookup_char(ch),
+                        }
+                    )
+                if len(candidates) >= 5:
+                    break
+
+            if not full_text and candidates:
+                full_text = candidates[0]["char"]
+
+            return JSONResponse(
+                {
+                    "full_text": full_text,
+                    "is_single_char": len(full_text) <= 1,
+                    "ids_hint": "",
+                    "summary": "纯离线本地识别（RapidOCR + 10 万字形视觉向量库，零 API 消耗）",
+                    "model": "offline (RapidOCR + 100k Glyph)",
+                    "mode": mode,
+                    "engine": "offline",
+                    "candidates": candidates[:5],
+                    "glyph_matches": glyph_matches,
+                    "ids_matches": [],
+                }
             )
+
+        # Online dual-engine mode: Gemini (flash-lite or pro) + 100k glyph search in parallel
+        selected_model = cur_settings.gemini_pro_model if engine == "pro" else cur_settings.gemini_model
+        vlm_coro = recognize_with_gemini(
+            img_bytes,
+            api_key=cur_settings.gemini_api_key,
+            model=selected_model,
+            api_base=cur_settings.gemini_api_base,
+            mode=mode,
+            user_hint=hint,
+            invert=invert,
+            enhance_contrast=enhance_contrast,
+        )
+
+        try:
+            vlm_result, glyph_matches = await asyncio.gather(vlm_coro, glyph_task)
         except RuntimeError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"识别失败：{exc}") from exc
+
+        glyph_matches = enrich_glyph_matches(glyph_matches)
 
         cand_chars = [c["char"] for c in vlm_result.get("candidates", [])]
         dict_map = dict_svc.lookup_many(cand_chars)
@@ -264,6 +393,8 @@ def create_app() -> FastAPI:
         return JSONResponse(
             {
                 **vlm_result,
+                "engine": engine,
+                "glyph_matches": glyph_matches,
                 "ids_matches": ids_matches,
             }
         )

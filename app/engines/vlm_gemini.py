@@ -1,7 +1,8 @@
-"""Gemini multimodal Chinese character recognition engine with image preprocessing."""
+"""Gemini multimodal Chinese character recognition engine with retry and image preprocessing."""
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import io
 import json
@@ -47,6 +48,7 @@ SYSTEM_PROMPT = """你是一位精通文字学、古籍版本、书法碑帖与 
 3. confidence 为 0 到 1 之间的浮点数。"""
 
 JSON_BLOCK_RE = re.compile(r"\{.*\}", re.DOTALL)
+RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 
 
 def preprocess_image(
@@ -105,10 +107,11 @@ async def recognize_with_gemini(
     user_hint: str = "",
     invert: bool = False,
     enhance_contrast: bool = False,
+    max_retries: int = 2,
 ) -> dict[str, Any]:
     if not api_key:
         raise RuntimeError(
-            "未配置 GEMINI_API_KEY。请在项目根目录 .env 或 ~/.omnihan.env 中设置 GEMINI_API_KEY 后重试。"
+            "未配置 GEMINI_API_KEY。请切换到「纯离线本地」模式，或配置 GEMINI_API_KEY 后重试。"
         )
 
     processed_bytes, mime_type = preprocess_image(
@@ -141,16 +144,31 @@ async def recognize_with_gemini(
         },
     }
 
+    last_err: str = ""
+    body: dict[str, Any] | None = None
     async with httpx.AsyncClient(timeout=60.0, trust_env=True) as client:
-        resp = await client.post(
-            url,
-            params={"key": api_key},
-            json=payload,
-        )
-        if resp.status_code >= 400:
-            detail = resp.text[:400]
-            raise RuntimeError(f"Gemini API 请求失败 ({resp.status_code}): {detail}")
-        body = resp.json()
+        for attempt in range(max_retries + 1):
+            try:
+                resp = await client.post(url, params={"key": api_key}, json=payload)
+            except httpx.HTTPError as exc:
+                last_err = f"网络请求异常：{exc}"
+                if attempt < max_retries:
+                    await asyncio.sleep(1.2 * (attempt + 1))
+                    continue
+                raise RuntimeError(last_err) from exc
+
+            if resp.status_code < 400:
+                body = resp.json()
+                break
+
+            last_err = f"Gemini API 请求失败 ({resp.status_code}): {resp.text[:400]}"
+            if resp.status_code in RETRYABLE_STATUS_CODES and attempt < max_retries:
+                await asyncio.sleep(1.2 * (attempt + 1))
+                continue
+            raise RuntimeError(last_err)
+
+    if body is None:
+        raise RuntimeError(last_err or "Gemini API 请求失败")
 
     candidates = body.get("candidates") or []
     if not candidates:
@@ -160,7 +178,6 @@ async def recognize_with_gemini(
     text_out = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
     parsed = _extract_json(text_out)
 
-    # Normalize output fields
     raw_cands = parsed.get("candidates") or []
     norm_cands: list[dict[str, Any]] = []
     seen: set[str] = set()
