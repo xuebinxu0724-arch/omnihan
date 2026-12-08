@@ -58,7 +58,7 @@ def get_settings() -> Settings:
         host=os.environ.get("OMNIHAN_HOST", default_host),
         port=int(port_raw),
         gemini_api_key=os.environ.get("GEMINI_API_KEY", "").strip(),
-        gemini_model=os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip(),
+        gemini_model=os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip(),
         gemini_api_base=os.environ.get(
             "GEMINI_API_BASE",
             "https://generativelanguage.googleapis.com/v1beta",

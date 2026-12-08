@@ -3,7 +3,7 @@ set -euo pipefail
 
 SERVICE_NAME="${OMNIHAN_SERVICE_NAME:-omnihan}"
 REGION="${OMNIHAN_REGION:-us-central1}"
-MODEL="${GEMINI_MODEL:-gemini-2.5-flash}"
+MODEL="${GEMINI_MODEL:-gemini-3.5-flash-lite}"
 
 if [[ -z "${GEMINI_API_KEY:-}" ]]; then
   echo "ERROR: 请先设置环境变量 GEMINI_API_KEY"
