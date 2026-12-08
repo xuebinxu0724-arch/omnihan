@@ -160,20 +160,28 @@ class CalligraphyService:
             chosen_family = spec.font_family
             chosen_font_name = spec.font_name
 
-            for cand_ch, via in candidates:
-                if ord(cand_ch) in primary_cmap:
-                    chosen_char = cand_ch
-                    chosen_via = via
-                    break
-
-            if not chosen_char and fallback_cmap:
-                for cand_ch, via in candidates:
-                    if ord(cand_ch) in fallback_cmap:
+            # 1. Exact character match first (primary font, then fallback font)
+            if ord(ch) in primary_cmap:
+                chosen_char = ch
+            elif ord(ch) in fallback_cmap:
+                chosen_char = ch
+                chosen_family = spec.fallback_family
+                chosen_font_name = spec.fallback_name
+            else:
+                # 2. Historical variant fallback (Trad/Simp/Variant)
+                for cand_ch, via in candidates[1:]:
+                    if ord(cand_ch) in primary_cmap:
                         chosen_char = cand_ch
                         chosen_via = via
-                        chosen_family = spec.fallback_family
-                        chosen_font_name = spec.fallback_name
                         break
+                if not chosen_char and fallback_cmap:
+                    for cand_ch, via in candidates[1:]:
+                        if ord(cand_ch) in fallback_cmap:
+                            chosen_char = cand_ch
+                            chosen_via = via
+                            chosen_family = spec.fallback_family
+                            chosen_font_name = spec.fallback_name
+                            break
 
             results.append(
                 {
