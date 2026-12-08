@@ -1,0 +1,636 @@
+(() => {
+  const $ = (id) => document.getElementById(id);
+
+  // State
+  let currentMode = "general";
+  let currentDrawMode = "rare";
+  let currentFontStyle = "sans";
+  let currentCharInfo = null;
+  let loadedImage = null;
+  let cropRect = null; // {x, y, w, h} in imageCanvas coordinates
+  let isDraggingCrop = false;
+  let cropStart = null;
+
+  // Handwriting state
+  let drawStrokes = [];
+  let activeStroke = null;
+  let strokeWidth = 11;
+
+  // 1. Dynamically load available open-source full-CJK fonts
+  async function initFontsAndHealth() {
+    try {
+      const [healthRes, fontsRes] = await Promise.all([
+        fetch("/api/health").then((r) => r.json()),
+        fetch("/api/fonts").then((r) => r.json()),
+      ]);
+
+      // Inject @font-face for every local font present in data/fonts/
+      const styleEl = document.createElement("style");
+      const rules = (fontsRes.fonts || [])
+        .filter((f) => f.available)
+        .map(
+          (f) => `@font-face {
+            font-family: "${f.family}";
+            src: url("${f.url}");
+            font-weight: ${f.weight};
+            font-display: swap;
+          }`
+        );
+      styleEl.textContent = rules.join("\n");
+      document.head.appendChild(styleEl);
+
+      // Update status pills
+      const dictEl = $("dictStatus");
+      if (healthRes.dictionary?.available) {
+        dictEl.textContent = `离线字库 ${healthRes.dictionary.total.toLocaleString()} 字`;
+        dictEl.classList.add("ok");
+      } else {
+        dictEl.textContent = "离线字典未构建";
+        dictEl.classList.add("warn");
+      }
+
+      const fontEl = $("fontStatus");
+      fontEl.textContent = `全字库 ${healthRes.fonts_available}/${healthRes.fonts_total} 就绪`;
+      fontEl.classList.add(healthRes.fonts_available > 0 ? "ok" : "warn");
+
+      const apiEl = $("apiStatus");
+      if (healthRes.gemini_configured) {
+        apiEl.textContent = `Gemini · ${healthRes.gemini_model}`;
+        apiEl.classList.add("ok");
+      } else {
+        apiEl.textContent = "未配置 GEMINI_API_KEY（离线查字可用）";
+        apiEl.classList.add("warn");
+      }
+    } catch (err) {
+      showNotice(`无法连接后端服务：${err.message}`);
+    }
+  }
+
+  function showNotice(msg) {
+    const box = $("noticeBox");
+    if (!msg) {
+      box.classList.add("hidden");
+      box.textContent = "";
+      return;
+    }
+    box.textContent = msg;
+    box.classList.remove("hidden");
+  }
+
+  // 2. Tabs
+  document.querySelectorAll(".tab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
+      document.querySelectorAll(".tab-pane").forEach((p) => p.classList.remove("active"));
+      btn.classList.add("active");
+      $(`pane-${btn.dataset.tab}`).classList.add("active");
+    });
+  });
+
+  // Mode chips
+  $("modeRow").addEventListener("click", (e) => {
+    const chip = e.target.closest(".chip");
+    if (!chip) return;
+    $("modeRow").querySelectorAll(".chip").forEach((c) => c.classList.remove("active"));
+    chip.classList.add("active");
+    currentMode = chip.dataset.mode;
+  });
+
+  $("drawModeRow").addEventListener("click", (e) => {
+    const chip = e.target.closest(".chip");
+    if (!chip) return;
+    $("drawModeRow").querySelectorAll(".chip").forEach((c) => c.classList.remove("active"));
+    chip.classList.add("active");
+    currentDrawMode = chip.dataset.mode;
+  });
+
+  // Font style switcher (Sans / Serif / Kai)
+  $("fontSwitcher").addEventListener("click", (e) => {
+    const chip = e.target.closest(".chip");
+    if (!chip) return;
+    $("fontSwitcher").querySelectorAll(".chip").forEach((c) => c.classList.remove("active"));
+    chip.classList.add("active");
+    currentFontStyle = chip.dataset.font;
+    const hero = $("heroGlyph");
+    hero.classList.remove("font-sans", "font-serif", "font-kai");
+    hero.classList.add(`font-${currentFontStyle}`);
+  });
+
+  // 3. Image upload, paste (Cmd+V), drag-drop, and cropping
+  const imgCanvas = $("imageCanvas");
+  const imgCtx = imgCanvas.getContext("2d");
+
+  function loadImageBlob(blob) {
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      loadedImage = img;
+      cropRect = null;
+      const maxW = 540;
+      const maxH = 380;
+      const scale = Math.min(maxW / img.width, maxH / img.height, 1);
+      imgCanvas.width = Math.max(1, Math.round(img.width * scale));
+      imgCanvas.height = Math.max(1, Math.round(img.height * scale));
+      $("dropzoneEmpty").classList.add("hidden");
+      $("cropStage").classList.remove("hidden");
+      drawImageStage();
+      showNotice("");
+    };
+    img.src = url;
+  }
+
+  function drawImageStage() {
+    if (!loadedImage) return;
+    imgCtx.clearRect(0, 0, imgCanvas.width, imgCanvas.height);
+    imgCtx.drawImage(loadedImage, 0, 0, imgCanvas.width, imgCanvas.height);
+    if (cropRect && Math.abs(cropRect.w) > 6 && Math.abs(cropRect.h) > 6) {
+      const rx = cropRect.w >= 0 ? cropRect.x : cropRect.x + cropRect.w;
+      const ry = cropRect.h >= 0 ? cropRect.y : cropRect.y + cropRect.h;
+      const rw = Math.abs(cropRect.w);
+      const rh = Math.abs(cropRect.h);
+      imgCtx.fillStyle = "rgba(0, 0, 0, 0.32)";
+      imgCtx.fillRect(0, 0, imgCanvas.width, imgCanvas.height);
+      imgCtx.drawImage(
+        loadedImage,
+        (rx / imgCanvas.width) * loadedImage.width,
+        (ry / imgCanvas.height) * loadedImage.height,
+        (rw / imgCanvas.width) * loadedImage.width,
+        (rh / imgCanvas.height) * loadedImage.height,
+        rx,
+        ry,
+        rw,
+        rh
+      );
+      imgCtx.strokeStyle = "#b83b2a";
+      imgCtx.lineWidth = 2;
+      imgCtx.strokeRect(rx, ry, rw, rh);
+      $("cropHint").textContent = `已框选局部 (${Math.round(rw)}×${Math.round(rh)})，将精准识别选区`;
+    } else {
+      $("cropHint").textContent = "在图上拖动鼠标可框选局部（未框选则识别整图）";
+    }
+  }
+
+  function canvasPoint(canvas, evt) {
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: ((evt.clientX - rect.left) / rect.width) * canvas.width,
+      y: ((evt.clientY - rect.top) / rect.height) * canvas.height,
+    };
+  }
+
+  imgCanvas.addEventListener("pointerdown", (e) => {
+    if (!loadedImage) return;
+    isDraggingCrop = true;
+    cropStart = canvasPoint(imgCanvas, e);
+    cropRect = { x: cropStart.x, y: cropStart.y, w: 0, h: 0 };
+    imgCanvas.setPointerCapture(e.pointerId);
+  });
+
+  imgCanvas.addEventListener("pointermove", (e) => {
+    if (!isDraggingCrop || !cropStart) return;
+    const pt = canvasPoint(imgCanvas, e);
+    cropRect = {
+      x: cropStart.x,
+      y: cropStart.y,
+      w: pt.x - cropStart.x,
+      h: pt.y - cropStart.y,
+    };
+    drawImageStage();
+  });
+
+  imgCanvas.addEventListener("pointerup", () => {
+    isDraggingCrop = false;
+    if (cropRect && (Math.abs(cropRect.w) <= 6 || Math.abs(cropRect.h) <= 6)) {
+      cropRect = null;
+      drawImageStage();
+    }
+  });
+
+  $("clearCropBtn").addEventListener("click", () => {
+    cropRect = null;
+    drawImageStage();
+  });
+
+  $("resetImgBtn").addEventListener("click", () => {
+    loadedImage = null;
+    cropRect = null;
+    $("fileInput").value = "";
+    $("cropStage").classList.add("hidden");
+    $("dropzoneEmpty").classList.remove("hidden");
+  });
+
+  $("pickFileBtn").addEventListener("click", () => $("fileInput").click());
+  $("fileInput").addEventListener("change", (e) => {
+    const file = e.target.files?.[0];
+    if (file) loadImageBlob(file);
+  });
+
+  const dropzone = $("dropzone");
+  dropzone.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    dropzone.classList.add("dragover");
+  });
+  dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+  dropzone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    dropzone.classList.remove("dragover");
+    const file = e.dataTransfer?.files?.[0];
+    if (file && file.type.startsWith("image/")) loadImageBlob(file);
+  });
+
+  // Global Cmd+V paste screenshot
+  window.addEventListener("paste", (e) => {
+    const items = e.clipboardData?.items || [];
+    for (const item of items) {
+      if (item.type.startsWith("image/")) {
+        const blob = item.getAsFile();
+        if (blob) {
+          document.querySelector('.tab[data-tab="image"]').click();
+          loadImageBlob(blob);
+          e.preventDefault();
+          break;
+        }
+      }
+    }
+  });
+
+  async function getSelectedImageBlob() {
+    if (!loadedImage) return null;
+    const out = document.createElement("canvas");
+    const ctx = out.getContext("2d");
+    if (cropRect && Math.abs(cropRect.w) > 6 && Math.abs(cropRect.h) > 6) {
+      const rx = cropRect.w >= 0 ? cropRect.x : cropRect.x + cropRect.w;
+      const ry = cropRect.h >= 0 ? cropRect.y : cropRect.y + cropRect.h;
+      const rw = Math.abs(cropRect.w);
+      const rh = Math.abs(cropRect.h);
+      const sx = Math.max(0, Math.round((rx / imgCanvas.width) * loadedImage.width));
+      const sy = Math.max(0, Math.round((ry / imgCanvas.height) * loadedImage.height));
+      const sw = Math.max(1, Math.round((rw / imgCanvas.width) * loadedImage.width));
+      const sh = Math.max(1, Math.round((rh / imgCanvas.height) * loadedImage.height));
+      out.width = sw;
+      out.height = sh;
+      ctx.drawImage(loadedImage, sx, sy, sw, sh, 0, 0, sw, sh);
+    } else {
+      out.width = loadedImage.width;
+      out.height = loadedImage.height;
+      ctx.drawImage(loadedImage, 0, 0);
+    }
+    return new Promise((resolve) => out.toBlob(resolve, "image/png"));
+  }
+
+  // 4. Handwriting Canvas
+  const drawCanvas = $("drawCanvas");
+  const drawCtx = drawCanvas.getContext("2d");
+
+  function redrawHandwriting() {
+    drawCtx.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
+    drawCtx.lineCap = "round";
+    drawCtx.lineJoin = "round";
+    drawCtx.strokeStyle = "#161513";
+    for (const stroke of drawStrokes) {
+      if (!stroke.points.length) continue;
+      drawCtx.lineWidth = stroke.width;
+      drawCtx.beginPath();
+      drawCtx.moveTo(stroke.points[0].x, stroke.points[0].y);
+      for (let i = 1; i < stroke.points.length; i++) {
+        drawCtx.lineTo(stroke.points[i].x, stroke.points[i].y);
+      }
+      if (stroke.points.length === 1) {
+        drawCtx.lineTo(stroke.points[0].x + 0.5, stroke.points[0].y + 0.5);
+      }
+      drawCtx.stroke();
+    }
+  }
+
+  drawCanvas.addEventListener("pointerdown", (e) => {
+    const pt = canvasPoint(drawCanvas, e);
+    activeStroke = { width: strokeWidth, points: [pt] };
+    drawStrokes.push(activeStroke);
+    drawCanvas.setPointerCapture(e.pointerId);
+    redrawHandwriting();
+  });
+
+  drawCanvas.addEventListener("pointermove", (e) => {
+    if (!activeStroke) return;
+    activeStroke.points.push(canvasPoint(drawCanvas, e));
+    redrawHandwriting();
+  });
+
+  drawCanvas.addEventListener("pointerup", () => {
+    activeStroke = null;
+  });
+
+  document.querySelectorAll(".stroke-sizes .chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      document.querySelectorAll(".stroke-sizes .chip").forEach((c) => c.classList.remove("active"));
+      chip.classList.add("active");
+      strokeWidth = Number(chip.dataset.size) || 11;
+    });
+  });
+
+  $("undoDrawBtn").addEventListener("click", () => {
+    drawStrokes.pop();
+    redrawHandwriting();
+  });
+
+  $("clearDrawBtn").addEventListener("click", () => {
+    drawStrokes = [];
+    redrawHandwriting();
+  });
+
+  async function getHandwritingBlob() {
+    if (!drawStrokes.length) return null;
+    const out = document.createElement("canvas");
+    out.width = drawCanvas.width;
+    out.height = drawCanvas.height;
+    const ctx = out.getContext("2d");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, out.width, out.height);
+    ctx.drawImage(drawCanvas, 0, 0);
+    return new Promise((resolve) => out.toBlob(resolve, "image/png"));
+  }
+
+  // 5. Recognize API call
+  async function runRecognition(blob, { mode, hint, invert, enhance, buttonEl }) {
+    if (!blob) {
+      showNotice("请先上传/粘贴图片，或在手写板上写下汉字。");
+      return;
+    }
+    showNotice("");
+    const origText = buttonEl.textContent;
+    buttonEl.disabled = true;
+    buttonEl.textContent = "识别中…";
+
+    try {
+      const form = new FormData();
+      form.append("image", blob, "input.png");
+      form.append("mode", mode);
+      form.append("hint", hint || "");
+      form.append("invert", String(Boolean(invert)));
+      form.append("enhance_contrast", String(Boolean(enhance)));
+
+      const resp = await fetch("/api/recognize", { method: "POST", body: form });
+      const data = await resp.json();
+      if (!resp.ok) {
+        throw new Error(data.detail || `HTTP ${resp.status}`);
+      }
+      renderRecognitionResult(data);
+    } catch (err) {
+      showNotice(err.message);
+    } finally {
+      buttonEl.disabled = false;
+      buttonEl.textContent = origText;
+    }
+  }
+
+  $("recognizeImgBtn").addEventListener("click", async () => {
+    const blob = await getSelectedImageBlob();
+    await runRecognition(blob, {
+      mode: currentMode,
+      hint: $("userHint").value,
+      invert: $("optInvert").checked,
+      enhance: $("optContrast").checked,
+      buttonEl: $("recognizeImgBtn"),
+    });
+  });
+
+  $("recognizeDrawBtn").addEventListener("click", async () => {
+    const blob = await getHandwritingBlob();
+    await runRecognition(blob, {
+      mode: currentDrawMode,
+      hint: $("drawHint").value,
+      invert: false,
+      enhance: false,
+      buttonEl: $("recognizeDrawBtn"),
+    });
+  });
+
+  function renderRecognitionResult(data) {
+    // Full text card
+    if (data.full_text || data.summary) {
+      $("fullTextBody").textContent = data.full_text || "";
+      $("fullTextSummary").textContent = data.summary ? `识别要点：${data.summary}` : "";
+      $("fullTextCard").classList.remove("hidden");
+    } else {
+      $("fullTextCard").classList.add("hidden");
+    }
+
+    // Candidates
+    const strip = $("candidatesStrip");
+    strip.innerHTML = "";
+    const cands = data.candidates || [];
+    if (cands.length) {
+      $("candidatesWrap").classList.remove("hidden");
+      cands.forEach((cand, idx) => {
+        const el = document.createElement("button");
+        el.type = "button";
+        el.className = `cand-card${idx === 0 ? " active" : ""}`;
+        el.innerHTML = `
+          <div class="cand-glyph">${cand.char}</div>
+          <div class="cand-conf">${Math.round((cand.confidence || 0) * 100)}%</div>
+        `;
+        el.addEventListener("click", () => {
+          strip.querySelectorAll(".cand-card").forEach((c) => c.classList.remove("active"));
+          el.classList.add("active");
+          if (cand.dict) {
+            renderCharCard(cand.dict, cand.reason);
+          } else {
+            loadAndRenderChar(cand.char, cand.reason);
+          }
+        });
+        strip.appendChild(el);
+      });
+      if (cands[0].dict) {
+        renderCharCard(cands[0].dict, cands[0].reason);
+      } else {
+        loadAndRenderChar(cands[0].char, cands[0].reason);
+      }
+    } else {
+      $("candidatesWrap").classList.add("hidden");
+    }
+
+    // IDS cross-check matches
+    const idsMatches = data.ids_matches || [];
+    if (data.ids_hint && idsMatches.length) {
+      $("idsHintCode").textContent = data.ids_hint;
+      const row = $("idsCrossRow");
+      row.innerHTML = "";
+      idsMatches.forEach((item) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "mini-char";
+        btn.innerHTML = `${item.char}<span class="tag">${item.pinyin || item.hex}</span>`;
+        btn.addEventListener("click", () => loadAndRenderChar(item.char, `通过 IDS 拆字线索 ${data.ids_hint} 匹配`));
+        row.appendChild(btn);
+      });
+      $("idsCrossWrap").classList.remove("hidden");
+    } else {
+      $("idsCrossWrap").classList.add("hidden");
+    }
+  }
+
+  // 6. Offline Dictionary Search & Character Card
+  async function runSearch() {
+    const q = $("searchInput").value.trim();
+    const strokes = $("strokeInput").value.trim();
+    const params = new URLSearchParams();
+    if (q) params.set("q", q);
+    if (strokes) params.set("strokes", strokes);
+    params.set("limit", "60");
+
+    const res = await fetch(`/api/search?${params.toString()}`).then((r) => r.json());
+    const items = res.items || [];
+    $("searchMeta").textContent = `模式：${res.mode} · 共匹配 ${items.length} 个候选（点击任意字查看完整字卡）`;
+
+    const grid = $("searchGrid");
+    grid.innerHTML = "";
+    items.forEach((item) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "grid-char";
+      btn.innerHTML = `
+        <div class="g">${item.char}</div>
+        <div class="p">${item.pinyin || item.hex}</div>
+      `;
+      btn.addEventListener("click", () => loadAndRenderChar(item.char));
+      grid.appendChild(btn);
+    });
+    if (items.length === 1) {
+      loadAndRenderChar(items[0].char);
+    }
+  }
+
+  $("searchBtn").addEventListener("click", runSearch);
+  $("searchInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") runSearch();
+  });
+
+  document.querySelectorAll(".sample-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (btn.dataset.char) {
+        loadAndRenderChar(btn.dataset.char);
+      } else if (btn.dataset.q) {
+        $("searchInput").value = btn.dataset.q;
+        $("strokeInput").value = "";
+        runSearch();
+      }
+    });
+  });
+
+  async function loadAndRenderChar(ch, reason = "") {
+    try {
+      const res = await fetch(`/api/char/${encodeURIComponent(ch)}`).then((r) => r.json());
+      if (res.item) {
+        renderCharCard(res.item, reason, res.containing || []);
+      }
+    } catch (err) {
+      showNotice(`查字失败：${err.message}`);
+    }
+  }
+
+  function renderCharCard(info, reason = "", containing = []) {
+    currentCharInfo = info;
+    $("heroGlyph").textContent = info.char;
+    $("heroPinyin").textContent = info.pinyin || "（暂无标准普通话读音）";
+    $("heroHex").textContent = info.hex;
+    $("heroBlock").textContent = info.block;
+
+    const reasonEl = $("heroReason");
+    if (reason) {
+      reasonEl.textContent = `识别依据：${reason}`;
+      reasonEl.classList.remove("hidden");
+    } else {
+      reasonEl.classList.add("hidden");
+    }
+
+    const radText = info.radical_char
+      ? `${info.radical_char} (第 ${info.radical_num} 部)${info.additional_strokes != null ? ` + ${info.additional_strokes} 画` : ""}`
+      : "—";
+    const totalText = info.total_strokes != null ? `共 ${info.total_strokes} 画` : "";
+    $("metaRadical").textContent = [radText, totalText].filter(Boolean).join(" · ") || "—";
+    $("metaCantonese").textContent = info.cantonese || "—";
+    $("metaKangxi").textContent =
+      [info.kangxi ? `康熙 ${info.kangxi}` : "", info.cangjie ? `仓颉 ${info.cangjie}` : ""]
+        .filter(Boolean)
+        .join(" · ") || "—";
+
+    $("metaIds").textContent = info.ids?.length ? info.ids.join("  /  ") : "独体字或暂无拆字数据";
+
+    // Clickable IDS components
+    const compWrap = $("metaCompChips");
+    compWrap.innerHTML = "";
+    (info.ids_components || []).forEach((comp) => {
+      if (comp === info.char) return;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "mini-char";
+      btn.innerHTML = `${comp}<span class="tag">部件</span>`;
+      btn.addEventListener("click", () => loadAndRenderChar(comp));
+      compWrap.appendChild(btn);
+    });
+
+    // Variants (Simplified / Traditional / Semantic)
+    const varWrap = $("metaVariants");
+    varWrap.innerHTML = "";
+    const addVariants = (list, label) => {
+      (list || []).forEach((vch) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "mini-char";
+        btn.innerHTML = `${vch}<span class="tag">${label}</span>`;
+        btn.addEventListener("click", () => loadAndRenderChar(vch));
+        varWrap.appendChild(btn);
+      });
+    };
+    addVariants(info.simplified, "简");
+    addVariants(info.traditional, "繁");
+    addVariants(info.variants, "异体");
+    if (!varWrap.children.length) {
+      varWrap.innerHTML = '<span style="color:var(--ink-muted);font-size:13px;">无记录简繁或异体字</span>';
+    }
+
+    $("metaDef").textContent = info.definition || "（Unihan 暂无英文释义，生僻/古籍字可结合康熙字典或异体字参考）";
+
+    // Containing characters
+    const contWrap = $("containingWrap");
+    const contRow = $("containingRow");
+    contRow.innerHTML = "";
+    if (containing.length) {
+      containing.forEach((item) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "mini-char";
+        btn.innerHTML = `${item.char}<span class="tag">${item.pinyin || item.hex}</span>`;
+        btn.addEventListener("click", () => loadAndRenderChar(item.char));
+        contRow.appendChild(btn);
+      });
+      contWrap.classList.remove("hidden");
+    } else {
+      contWrap.classList.add("hidden");
+    }
+  }
+
+  // Copy helpers
+  async function copyText(text, btn) {
+    if (!text) return;
+    await navigator.clipboard.writeText(text);
+    const old = btn.textContent;
+    btn.textContent = "已复制 ✓";
+    setTimeout(() => (btn.textContent = old), 1200);
+  }
+
+  $("copyCharBtn").addEventListener("click", () =>
+    copyText(currentCharInfo?.char || $("heroGlyph").textContent, $("copyCharBtn"))
+  );
+  $("copyHexBtn").addEventListener("click", () =>
+    copyText(currentCharInfo?.hex || $("heroHex").textContent, $("copyHexBtn"))
+  );
+  $("copyFullTextBtn").addEventListener("click", () =>
+    copyText($("fullTextBody").textContent, $("copyFullTextBtn"))
+  );
+
+  // Boot
+  initFontsAndHealth();
+  loadAndRenderChar("萬");
+})();

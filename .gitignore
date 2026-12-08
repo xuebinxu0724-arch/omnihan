@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+*.env
+.DS_Store
+
+# Large binary assets (stored in Google Drive: OmniHan_Assets/)
+data/
+*.db
+*.sqlite
+*.faiss
+*.ttf
+*.otf
+*.woff2
+*.zip

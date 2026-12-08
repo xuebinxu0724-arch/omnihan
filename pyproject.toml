@@ -1,0 +1,23 @@
+[project]
+name = "omnihan"
+version = "0.1.0"
+description = "万字识 (OmniHan) — 全能汉字识别与查字系统：10 万字开源全字库 + 本地 Unihan/IDS 离线字典 + Gemini 多模态识别"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "httpx[socks]>=0.27.0",
+    "pillow>=10.4.0",
+    "python-multipart>=0.0.12",
+]
+
+[project.scripts]
+omnihan = "app.main:run"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["app"]
