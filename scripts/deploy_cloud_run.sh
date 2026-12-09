@@ -31,34 +31,36 @@ else
   exit 1
 fi
 
-echo "==> 启用所需的 Google Cloud API (Cloud Run / Cloud Build / Compute)..."
-gcloud services enable \
-  run.googleapis.com \
-  cloudbuild.googleapis.com \
-  artifactregistry.googleapis.com \
-  compute.googleapis.com \
-  --quiet
+if [[ "${SERVICE_EXISTS}" == "false" || "${FORCE_SETUP_IAM:-0}" == "1" ]]; then
+  echo "==> 启用所需的 Google Cloud API (Cloud Run / Cloud Build / Compute)..."
+  gcloud services enable \
+    run.googleapis.com \
+    cloudbuild.googleapis.com \
+    artifactregistry.googleapis.com \
+    compute.googleapis.com \
+    --quiet
 
-PROJECT_NUMBER="$(gcloud projects describe "${PROJECT_ID}" --format='value(projectNumber)')"
-DEFAULT_SA="${PROJECT_NUMBER}-compute@developer.gserviceaccount.com"
+  PROJECT_NUMBER="$(gcloud projects describe "${PROJECT_ID}" --format='value(projectNumber)')"
+  DEFAULT_SA="${PROJECT_NUMBER}-compute@developer.gserviceaccount.com"
 
-echo "==> 确保默认构建服务账号 (${DEFAULT_SA}) 具备 Cloud Build 权限..."
-for ROLE in \
-  roles/cloudbuild.builds.builder \
-  roles/serviceusage.serviceUsageConsumer \
-  roles/artifactregistry.writer \
-  roles/storage.objectAdmin \
-  roles/logging.logWriter; do
-  gcloud projects add-iam-policy-binding "${PROJECT_ID}" \
-    --member="serviceAccount:${DEFAULT_SA}" \
-    --role="${ROLE}" \
-    --condition=None \
-    --quiet >/dev/null
-done
+  echo "==> 确保默认构建服务账号 (${DEFAULT_SA}) 具备 Cloud Build 权限..."
+  for ROLE in \
+    roles/cloudbuild.builds.builder \
+    roles/serviceusage.serviceUsageConsumer \
+    roles/artifactregistry.writer \
+    roles/storage.objectAdmin \
+    roles/logging.logWriter; do
+    gcloud projects add-iam-policy-binding "${PROJECT_ID}" \
+      --member="serviceAccount:${DEFAULT_SA}" \
+      --role="${ROLE}" \
+      --condition=None \
+      --quiet >/dev/null
+  done
 
-if [[ "${SERVICE_EXISTS}" == "false" ]]; then
-  echo "==> 等待首次 IAM 权限生效 (15s)..."
-  sleep 15
+  if [[ "${SERVICE_EXISTS}" == "false" ]]; then
+    echo "==> 等待首次 IAM 权限生效 (15s)..."
+    sleep 15
+  fi
 fi
 
 echo "==> 正在构建并部署 ${SERVICE_NAME} 到 Google Cloud Run (${REGION}, 2Gi RAM / 1 vCPU)..."
