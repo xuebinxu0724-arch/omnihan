@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+from collections import defaultdict, deque
 import hashlib
 import hmac
+import threading
+import time
 from typing import Any
 
 import uvicorn
@@ -180,12 +183,60 @@ def _is_authenticated(request: Request, access_code: str) -> bool:
     return False
 
 
+def _client_ip(request: Request) -> str:
+    xff = request.headers.get("X-Forwarded-For", "").strip()
+    if xff:
+        return xff.split(",")[0].strip()
+    xri = request.headers.get("X-Real-IP", "").strip()
+    if xri:
+        return xri
+    return request.client.host if request.client else "unknown"
+
+
+class AIRateLimiter:
+    """In-memory per-IP sliding-window limiter for external AI API calls."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._hits: dict[str, deque[float]] = defaultdict(deque)
+
+    def check_and_record(self, key: str, per_min: int, per_day: int) -> None:
+        if per_min <= 0 and per_day <= 0:
+            return
+        now = time.monotonic()
+        day_cutoff = now - 86400.0
+        min_cutoff = now - 60.0
+        with self._lock:
+            q = self._hits[key]
+            while q and q[0] < day_cutoff:
+                q.popleft()
+            if per_day > 0 and len(q) >= per_day:
+                raise HTTPException(
+                    status_code=429,
+                    detail=f"今日 AI 识字次数已达上限（{per_day} 次/天），请明天再试，或先切换「纯离线本地」引擎（不限次数）。",
+                )
+            if per_min > 0:
+                recent = sum(1 for ts in q if ts >= min_cutoff)
+                if recent >= per_min:
+                    raise HTTPException(
+                        status_code=429,
+                        detail=f"识别频率过快（上限 {per_min} 次/分钟），请稍候几秒再试，或先切换「纯离线本地」引擎。",
+                    )
+            q.append(now)
+            # Prune stale keys periodically if dict grows large
+            if len(self._hits) > 2000:
+                stale = [k for k, dq in self._hits.items() if not dq or dq[-1] < day_cutoff]
+                for k in stale:
+                    del self._hits[k]
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     dict_svc = DictionaryService(settings.db_path)
     glyph_engine = GlyphSearchEngine(settings.glyph_index_path)
     ocr_engine = LocalOCREngine()
     callig_svc = CalligraphyService(settings.fonts_dir)
+    ai_limiter = AIRateLimiter()
 
     app = FastAPI(
         title="万字识 OmniHan",
@@ -203,6 +254,14 @@ def create_app() -> FastAPI:
         cur = get_settings()
         if not _is_authenticated(request, cur.access_code):
             raise HTTPException(status_code=401, detail="需要访问口令才能使用万字识")
+
+    def enforce_ai_rate_limit(request: Request) -> None:
+        cur = get_settings()
+        ai_limiter.check_and_record(
+            _client_ip(request),
+            per_min=cur.rate_limit_per_min,
+            per_day=cur.rate_limit_per_day,
+        )
 
     def available_fonts() -> list[dict[str, Any]]:
         cur = get_settings()
@@ -318,7 +377,8 @@ def create_app() -> FastAPI:
         return stroke_data
 
     @app.post("/api/classical-analyze", dependencies=[Depends(require_auth)])
-    async def classical_analyze(payload: ClassicalTextPayload) -> JSONResponse:
+    async def classical_analyze(request: Request, payload: ClassicalTextPayload) -> JSONResponse:
+        enforce_ai_rate_limit(request)
         cur_settings = get_settings()
         selected_model = cur_settings.gemini_pro_model if payload.engine == "pro" else cur_settings.gemini_model
         try:
@@ -419,6 +479,7 @@ def create_app() -> FastAPI:
 
     @app.post("/api/recognize", dependencies=[Depends(require_auth)])
     async def recognize(
+        request: Request,
         image: UploadFile = File(...),
         mode: str = Form("general"),
         engine: str = Form("hybrid"),
@@ -431,6 +492,9 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=400, detail="上传的图片为空")
 
         cur_settings = get_settings()
+
+        if engine != "offline":
+            enforce_ai_rate_limit(request)
 
         # Run 100k visual glyph search in parallel (fast CPU ~10ms, zero API cost)
         glyph_task = asyncio.to_thread(

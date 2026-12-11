@@ -50,6 +50,18 @@ class Settings:
     fonts_dir: Path
     web_dir: Path
     is_cloud_run: bool
+    rate_limit_per_min: int
+    rate_limit_per_day: int
+
+
+def _parse_int_env(name: str, default: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return default
 
 
 def get_settings() -> Settings:
@@ -73,4 +85,6 @@ def get_settings() -> Settings:
         fonts_dir=Path(os.environ.get("OMNIHAN_FONTS_DIR", str(FONTS_DIR))),
         web_dir=WEB_DIR,
         is_cloud_run=is_cloud_run,
+        rate_limit_per_min=_parse_int_env("OMNIHAN_RATE_LIMIT_PER_MIN", 12),
+        rate_limit_per_day=_parse_int_env("OMNIHAN_RATE_LIMIT_PER_DAY", 200),
     )

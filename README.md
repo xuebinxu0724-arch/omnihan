@@ -44,6 +44,25 @@ gcloud config set project 你的PROJECT_ID && cd ~/omnihan && git pull && ./scri
 
 ---
 
+## 一键部署到阿里云中国香港轻量服务器（国内免梯子直连 + 自动 HTTPS）
+
+适合自己与朋友直接打开使用（免 ICP 备案，继续免费使用 Gemini，自带 Caddy 自动 HTTPS 与单 IP 防刷限流）：
+
+1. 购买阿里云 **中国香港** 轻量应用服务器（建议 2 核 2G 起，系统选 Ubuntu 24.04），防火墙放行 `80` 和 `443` 端口；
+2. 将域名 A 记录解析到服务器公网 IP；
+3. SSH 登录后一行命令全自动安装（自动配 2GB Swap + Docker + Caddy 自动 HTTPS）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/xuebinxu0724-arch/omnihan/main/deploy/aliyun/install_hk_server.sh | sudo OMNIHAN_DOMAIN="你的域名" GEMINI_API_KEY="你的Gemini密钥" OMNIHAN_ACCESS_CODE="你自定义的口令" bash
+```
+
+后续一键升级：
+```bash
+sudo bash /opt/omnihan/deploy/aliyun/upgrade_hk_server.sh
+```
+
+---
+
 ## Mac 全局截屏直连云端（零本地字库，约 12 KB）
 
 无需克隆仓库，直接在 Mac 终端一键安装 `omnihan-snap` 命令与原生「快速操作」服务：
